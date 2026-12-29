@@ -29,6 +29,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **ARCANA: three ways to lose files.**
+  - `delete_files()`, `delete_file()` and `download_file()` took `""`, `"."` and
+    `".."` as file names, although these address the file list or the arcana
+    itself: `delete_files("kb", [".."])` sent `DELETE …/arcana/kb/`. Such names now
+    raise a `ValueError` before any request, and so do arcana names of that kind.
+  - `sync_directory(pattern="*.md", prune=True)` also deleted remote files that do
+    not match the pattern, even when they exist locally. `prune` now only considers
+    names that match `pattern`. **Behaviour change:** to clean up all file types,
+    sync with the default pattern.
+  - Files of the same name in different folders (`2025/report.md`,
+    `2026/report.md`) were sent under one name, so with `overwrite=True` the last
+    one replaced the others while all were reported as uploaded.
+    `upload_directory()`, `upload_files()` and `sync_directory()` now raise a
+    `ValueError` that names the files, before any request.
+    `setup_from_directory()` checks this, and that there are files at all, before
+    it creates the arcana.
 - **Rate-limit output: "resets in" was misleading.** `print(get_rate_limits())`
   showed e.g. `hour … resets in 1h 18m`. The number is what SAIA sends, but it
   is the time until the *full* quota is back: the 10-second and hour windows

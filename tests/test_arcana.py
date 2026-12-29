@@ -1,5 +1,6 @@
 """Tests for saia_python.arcana — generate_index transport-error handling."""
 
+import os
 from unittest.mock import MagicMock
 
 import pytest
@@ -298,6 +299,15 @@ def _ok_response() -> MagicMock:
     return resp
 
 
+def _same_name_twice(root) -> list:
+    """Create ``2025/report.md`` and ``2026/report.md`` below ``root``."""
+    paths = [root / year / "report.md" for year in ("2025", "2026")]
+    for path in paths:
+        path.parent.mkdir()
+        path.write_text(path.parent.name)
+    return paths
+
+
 class TestUploadFiles:
     """ArcanaService.upload_files — upload an explicit, caller-chosen list."""
 
@@ -330,6 +340,48 @@ class TestUploadFiles:
         results = svc.upload_files("my-arcana", [tmp_path / "nope.txt"])
         assert results[0]["status"] == "failed"
         assert "error" in results[0]
+
+    def test_same_name_in_two_folders_is_refused_before_any_upload(self, tmp_path):
+        svc = _make_service()
+        paths = _same_name_twice(tmp_path)
+        with pytest.raises(ValueError, match=r"report\.md"):
+            svc.upload_files("my-arcana", paths)
+        svc._session.put.assert_not_called()
+
+    def test_the_same_path_twice_is_not_a_clash(self, tmp_path):
+        svc = _make_service()
+        svc._session.put.return_value = _ok_response()
+        path = tmp_path / "a.txt"
+        path.write_text("a")
+        results = svc.upload_files("my-arcana", [path, path])
+        assert [r["status"] for r in results] == ["uploaded", "uploaded"]
+
+
+class TestUploadDirectory:
+    """ArcanaService.upload_directory — arcana file names are flat."""
+
+    @pytest.mark.parametrize("overwrite", [False, True])
+    def test_same_name_in_two_folders_is_refused_before_any_upload(
+        self, tmp_path, overwrite
+    ):
+        svc = _make_service()
+        _same_name_twice(tmp_path)
+        with pytest.raises(ValueError, match=r"2025.*report\.md.*2026.*report\.md"):
+            svc.upload_directory(
+                "my-arcana", tmp_path, recursive=True, overwrite=overwrite
+            )
+        svc._session.post.assert_not_called()
+        svc._session.put.assert_not_called()
+
+    def test_setup_from_directory_checks_the_files_before_creating(self, tmp_path):
+        svc = _make_service()
+        svc.create = MagicMock()
+        _same_name_twice(tmp_path)
+        with pytest.raises(ValueError, match=r"report\.md"):
+            svc.setup_from_directory("KB", tmp_path, pattern="**/*.md")
+        with pytest.raises(FileNotFoundError):
+            svc.setup_from_directory("KB", tmp_path / "missing")
+        svc.create.assert_not_called()
 
 
 class TestSyncDirectory:
@@ -412,6 +464,54 @@ class TestSyncDirectory:
         svc.list_files = MagicMock(return_value=[])
         with pytest.raises(ValueError, match="select"):
             svc.sync_directory("my-arcana", tmp_path, select=lambda p, r: "bogus")
+
+    @staticmethod
+    def _prune(directory, remote_names, **kwargs) -> list[str]:
+        """Prune with everything else skipped; return the names deleted."""
+        svc = _make_service()
+        svc.list_files = MagicMock(return_value=[{"name": n} for n in remote_names])
+        svc.delete_file = MagicMock(return_value=None)
+        report = svc.sync_directory(
+            "my-arcana",
+            directory,
+            select=lambda p, r: "skip",
+            prune=True,
+            index=False,
+            **kwargs,
+        )
+        assert report["deleted"] == [c.args[1] for c in svc.delete_file.call_args_list]
+        return report["deleted"]
+
+    def test_prune_leaves_files_outside_the_pattern_alone(self, tmp_path):
+        (tmp_path / "a.md").write_text("a")
+        (tmp_path / "manual.pdf").write_text("m")
+        remote = ["a.md", "gone.md", "manual.pdf", "gone.pdf"]
+        assert self._prune(tmp_path, remote, pattern="*.md") == ["gone.md"]
+
+    def test_prune_understands_a_pattern_with_folders(self, tmp_path):
+        (tmp_path / "sub").mkdir()
+        (tmp_path / "sub" / "a.md").write_text("a")
+        (tmp_path / "top.md").write_text("t")
+        # top.md is not selected by the pattern, but it does exist locally.
+        remote = ["a.md", "top.md", "gone.md", "gone.pdf"]
+        assert self._prune(tmp_path, remote, pattern="sub/*.md") == ["gone.md"]
+        assert self._prune(tmp_path, remote, pattern="**/*.md") == ["gone.md"]
+
+    def test_prune_works_without_files_at_the_top_level(self, tmp_path):
+        (tmp_path / "sub").mkdir()
+        (tmp_path / "sub" / "a.md").write_text("a")
+        remote = ["a.md", "gone.md"]
+        assert self._prune(tmp_path, remote, pattern="sub/*.md") == ["gone.md"]
+
+    def test_same_name_in_two_folders_is_refused_before_any_request(self, tmp_path):
+        svc = _make_service()
+        svc.list_files = MagicMock()
+        select = MagicMock()
+        _same_name_twice(tmp_path)
+        with pytest.raises(ValueError, match=r"report\.md"):
+            svc.sync_directory("my-arcana", tmp_path, select=select, recursive=True)
+        svc.list_files.assert_not_called()
+        select.assert_not_called()
 
 
 class TestDefaultTimeout:
@@ -572,6 +672,41 @@ class TestDeleteFiles:
         with pytest.raises(ValueError, match="flat"):
             svc.delete_files("my-arcana", ["ok.md", "sub/dir/bad.md"])
         svc.delete_file.assert_not_called()  # atomic — nothing deleted
+
+    @pytest.mark.parametrize("bad", ["", ".", ".."])
+    def test_name_that_changes_the_url_path_rejected_atomically(self, bad):
+        svc = _make_service()
+        with pytest.raises(ValueError, match="flat"):
+            svc.delete_files("my-arcana", ["ok.md", bad])
+        svc._session.delete.assert_not_called()
+
+
+@pytest.mark.parametrize("bad", ["", ".", ".."])
+@pytest.mark.parametrize(
+    "call",
+    [
+        lambda svc, bad: svc.delete_file("kb", bad),
+        lambda svc, bad: svc.download_file("kb", bad, os.devnull),
+        lambda svc, bad: svc.delete(bad),
+        lambda svc, bad: svc.delete(f"owner/{bad}"),
+        lambda svc, bad: svc.delete_file(bad, "a.md"),
+        lambda svc, bad: svc.delete_index(bad),
+    ],
+    ids=[
+        "delete_file",
+        "download_file",
+        "delete",
+        "delete-with-owner",
+        "delete_file-arcana",
+        "delete_index",
+    ],
+)
+def test_names_that_would_address_another_url_are_refused(call, bad):
+    """``DELETE …/arcana/kb/files/..`` is sent as ``DELETE …/arcana/kb/``."""
+    svc = _make_service()
+    with pytest.raises(ValueError, match="name"):
+        call(svc, bad)
+    assert svc._session.method_calls == []
 
 
 class TestRecreate:

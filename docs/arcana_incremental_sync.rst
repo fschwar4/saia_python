@@ -87,7 +87,7 @@ a local manifest you persist between runs) lives entirely in that callback.
        "docs/",
        select=select,
        pattern="*.md",
-       prune=True,            # delete remote files with no local counterpart
+       prune=True,            # delete remote *.md files that are gone locally
        on_result=on_result,
    )
    MANIFEST.write_text(json.dumps(manifest, indent=2, sort_keys=True))
@@ -98,7 +98,10 @@ a local manifest you persist between runs) lives entirely in that callback.
 actually changed (an upload, replace, or prune). Because ``select`` returns
 ``"upload"`` vs ``"replace"``, the call chooses ``POST`` (new) vs ``PUT``
 (existing) per file, so the sync is idempotent regardless of what is already on
-the arcana.
+the arcana. ``prune`` only considers names that match ``pattern``, so files of
+another type in the same arcana stay. With ``recursive=True``, two files of the
+same name in different folders raise a ``ValueError`` before anything is sent,
+because arcana file names are flat.
 
 
 Recipe 2: explicit list + one index (provenance-heavy pipelines)

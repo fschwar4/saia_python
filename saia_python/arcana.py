@@ -46,6 +46,47 @@ def extract_arcana_name(id_or_name: str) -> str:
     return id_or_name
 
 
+#: Names that are no path segment of their own: ``requests`` resolves the dots,
+#: so ``DELETE …/arcana/kb/files/..`` would be sent as ``DELETE …/arcana/kb/``.
+_NOT_A_NAME = frozenset({"", ".", ".."})
+
+
+def _path_segment(name: str) -> str:
+    """Quote an arcana or file name as exactly one segment of a URL path.
+
+    Raises:
+        ValueError: If ``name`` is empty, ``"."`` or ``".."``, which would make
+            the URL address something else than the named arcana or file.
+    """
+    if name in _NOT_A_NAME:
+        raise ValueError(f"{name!r} is not a valid ARCANA or file name")
+    return quote(name, safe="")
+
+
+def _require_unique_names(files: Iterable[Path]) -> None:
+    """Refuse different local files that would share one name in the arcana.
+
+    ARCANA file names are flat, so ``2025/report.md`` and ``2026/report.md``
+    both become ``report.md`` and only one of them would survive.
+
+    Raises:
+        ValueError: Naming the clashing paths.
+    """
+    by_name: dict[str, dict[Path, Path]] = {}
+    for path in files:
+        by_name.setdefault(path.name, {}).setdefault(path.resolve(), path)
+    clashes = [
+        ", ".join(str(path) for path in paths.values())
+        for paths in by_name.values()
+        if len(paths) > 1
+    ]
+    if clashes:
+        raise ValueError(
+            "ARCANA file names are flat, so these files would overwrite each "
+            f"other; rename them or upload them separately: {'; '.join(clashes)}"
+        )
+
+
 def _json_or_none(resp) -> dict | None:
     """Return ``resp.json()``, or ``None`` when the body is empty / not JSON.
 
@@ -405,7 +446,7 @@ class ArcanaService:
 
         resp = self._request(
             "delete",
-            f"{self._arcana_base}/arcana/{quote(name, safe='')}",
+            f"{self._arcana_base}/arcana/{_path_segment(name)}",
             headers=self._headers(),
             idempotent=False,
         )
@@ -540,7 +581,7 @@ class ArcanaService:
         name = extract_arcana_name(name)
         resp = self._request(
             "get",
-            f"{self._arcana_base}/arcana/{quote(name, safe='')}",
+            f"{self._arcana_base}/arcana/{_path_segment(name)}",
             headers=self._headers(),
         )
         raise_for_status(resp)
@@ -621,12 +662,12 @@ class ArcanaService:
         """
         name = extract_arcana_name(name)
         file_path = Path(file_path)
-        base = f"{self._arcana_base}/arcana/{quote(name, safe='')}/files"
+        base = f"{self._arcana_base}/arcana/{_path_segment(name)}/files"
         with open(file_path, "rb") as f:
             if overwrite:
                 resp = self._request(
                     "put",
-                    f"{base}/{quote(file_path.name, safe='')}",
+                    f"{base}/{_path_segment(file_path.name)}",
                     headers=self._headers(),
                     files={"file": (file_path.name, f)},
                     idempotent=False,
@@ -673,8 +714,13 @@ class ArcanaService:
             A list of dicts with keys ``"file"`` (filename only),
             ``"status"`` (``"uploaded"`` or ``"failed"``), and
             ``"error"`` (message string, only present on failure).
+
+        Raises:
+            ValueError: If two different files have the same name (arcana file
+                names are flat). Nothing is uploaded then.
         """
         files = self._glob_files(directory, pattern, recursive=recursive)
+        _require_unique_names(files)
         return self._run_file_batch(
             files,
             lambda fp: self.upload(name, fp, overwrite=overwrite),
@@ -719,8 +765,13 @@ class ArcanaService:
         Returns:
             A list of ``{"file", "status", ["error"]}`` dicts — the same shape
             as :meth:`upload_directory`.
+
+        Raises:
+            ValueError: If two different files have the same name (arcana file
+                names are flat). Nothing is uploaded then.
         """
         files = [Path(p) for p in paths]
+        _require_unique_names(files)
         return self._run_file_batch(
             files,
             lambda fp: self.upload(name, fp, overwrite=overwrite),
@@ -762,7 +813,7 @@ class ArcanaService:
         name = extract_arcana_name(name)
         resp = self._request(
             "get",
-            f"{self._arcana_base}/arcana/{quote(name, safe='')}/files/",
+            f"{self._arcana_base}/arcana/{_path_segment(name)}/files/",
             headers=self._headers(),
         )
         raise_for_status(resp)
@@ -784,7 +835,7 @@ class ArcanaService:
         name = extract_arcana_name(name)
         resp = self._request(
             "delete",
-            f"{self._arcana_base}/arcana/{quote(name, safe='')}/files/{quote(file_name, safe='')}",
+            f"{self._arcana_base}/arcana/{_path_segment(name)}/files/{_path_segment(file_name)}",
             headers=self._headers(),
             idempotent=False,
         )
@@ -826,18 +877,23 @@ class ArcanaService:
             A list of dicts with keys ``"file"`` (the name), ``"status"``
             (``"deleted"`` or ``"failed"``), and ``"error"`` (only on
             failure) — the same shape every batch op returns.
+
+        Raises:
+            ValueError: If a name is empty, ``"."``, ``".."`` or contains a
+                ``/``. Nothing is deleted then.
         """
         names = [str(n) for n in file_names]
         # Arcana file names are flat (as listed by :meth:`list_files`). The
         # batch executor below is Path-centric and targets ``Path(n).name``;
         # a name containing ``/`` would silently collapse to its basename and
-        # delete the WRONG file. Refuse the whole batch up front — atomic, so
-        # nothing is deleted if any name is malformed (e.g. from a bad CSV).
-        bad = [n for n in names if "/" in n]
+        # delete the WRONG file, and "", "." or ".." address no file at all.
+        # Refuse the whole batch up front — atomic, so nothing is deleted if any
+        # name is malformed (e.g. an empty CSV cell).
+        bad = [n for n in names if "/" in n or n in _NOT_A_NAME]
         if bad:
             raise ValueError(
-                f"ARCANA file names are flat (no '/'); refusing to delete "
-                f"{len(bad)} name(s) containing a path separator: {bad}"
+                f"ARCANA file names are flat (no '/') and not empty, '.' or "
+                f"'..'; refusing to delete, malformed name(s): {bad}"
             )
         # Reuse the shared batch executor (iteration, per-file error capture,
         # progress bar, on_result, tally). With flat names ``Path(n).name ==
@@ -872,7 +928,7 @@ class ArcanaService:
         name = extract_arcana_name(name)
         resp = self._request(
             "get",
-            f"{self._arcana_base}/arcana/{quote(name, safe='')}/files/{quote(file_name, safe='')}/download",
+            f"{self._arcana_base}/arcana/{_path_segment(name)}/files/{_path_segment(file_name)}/download",
             headers=self._headers(),
             stream=True,
         )
@@ -965,8 +1021,10 @@ class ArcanaService:
             pattern: Glob pattern for local files (default ``"*"``).
             recursive: If ``True``, recurse into subdirectories.
             prune: If ``True``, delete remote files that have no local
-                counterpart by name. Defaults to ``False`` (never deletes
-                implicitly).
+                counterpart by name. Only names that match ``pattern`` are
+                considered (for a pattern with folders, its last part), so
+                ``pattern="*.md"`` never deletes a PDF. Defaults to ``False``
+                (never deletes implicitly).
             index: If ``True`` (default), call :meth:`generate_index` once after
                 the sync — but only when something actually changed.
             index_wait: Forwarded to :meth:`generate_index` as ``wait``.
@@ -988,9 +1046,12 @@ class ArcanaService:
 
         Raises:
             ValueError: If ``select`` returns anything other than ``"upload"``,
-                ``"replace"``, or ``"skip"``.
+                ``"replace"``, or ``"skip"``, or if two different local files
+                have the same name (arcana file names are flat). Nothing is
+                changed then.
         """
         local_files = self._glob_files(directory, pattern, recursive=recursive)
+        _require_unique_names(local_files)
         # cast: `list_files` returns list[dict], but the `.list` method on this
         # class shadows the builtin in annotations (see the mypy override), so
         # mypy mis-types the return — cast restores `list` here.
@@ -1050,9 +1111,20 @@ class ArcanaService:
                 report[e["status"]].append(e["file"])
 
         if prune:
-            local_names = {p.name for p in local_files}
+            # The pattern limits what this sync is about, so it limits what may
+            # be deleted too. Arcana names are flat: compare its last part only,
+            # and keep a file that exists locally outside the pattern's folder.
+            name_pattern = Path(pattern).name
+            root = Path(directory)
+            local_names = {p.name for p in local_files} | {
+                p.name
+                for p in (root.rglob("*") if recursive else root.glob("*"))
+                if p.is_file()
+            }
             for remote_name in remote_by_name:
-                if remote_name in local_names:
+                if remote_name in local_names or not Path(remote_name).match(
+                    name_pattern
+                ):
                     continue
                 try:
                     self.delete_file(name, remote_name)
@@ -1122,7 +1194,7 @@ class ArcanaService:
         import time
 
         resolved = extract_arcana_name(name)
-        url = f"{self._arcana_base}/arcana/{quote(resolved, safe='')}/generate-index"
+        url = f"{self._arcana_base}/arcana/{_path_segment(resolved)}/generate-index"
 
         if not wait:
             # Fire-and-forget: send the trigger on a background thread so we
@@ -1217,7 +1289,7 @@ class ArcanaService:
         name = extract_arcana_name(name)
         resp = self._request(
             "delete",
-            f"{self._arcana_base}/arcana/{quote(name, safe='')}/delete-index",
+            f"{self._arcana_base}/arcana/{_path_segment(name)}/delete-index",
             headers=self._headers(),
             idempotent=False,
         )
@@ -1285,7 +1357,15 @@ class ArcanaService:
             print(result["arcana"]["id"])     # owner/MyKB-<uuid>
             print(len(result["uploads"]))     # files uploaded
             print(result["index"])            # index_status
+
+        Raises:
+            FileNotFoundError: If ``source_dir`` does not exist or nothing in it
+                matches ``pattern``. No arcana is created then.
+            ValueError: If two different files have the same name. No arcana is
+                created then.
         """
+        # upload_directory checks this too, but only once the arcana exists.
+        _require_unique_names(self._glob_files(source_dir, pattern, recursive=False))
         create_result = self.create(
             name,
             append_uuid=append_uuid,

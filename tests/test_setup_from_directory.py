@@ -6,6 +6,8 @@ composition behaves correctly without making any HTTP calls.
 
 from unittest.mock import MagicMock, patch
 
+import pytest
+
 from saia_python.arcana import ArcanaService
 
 
@@ -18,7 +20,14 @@ def _make_service() -> ArcanaService:
     return svc
 
 
-def test_setup_from_directory_composes_create_upload_index():
+@pytest.fixture
+def source_dir(tmp_path) -> str:
+    """A directory with one file: it is checked before the arcana is created."""
+    (tmp_path / "a.md").write_text("a")
+    return str(tmp_path)
+
+
+def test_setup_from_directory_composes_create_upload_index(source_dir):
     svc = _make_service()
     with (
         patch.object(svc, "create") as m_create,
@@ -35,7 +44,7 @@ def test_setup_from_directory_composes_create_upload_index():
 
         result = svc.setup_from_directory(
             "MyKB",
-            "./markdown",
+            source_dir,
             pattern="**/*.md",
             update_toml=True,
             toml_label="my_kb",
@@ -54,7 +63,7 @@ def test_setup_from_directory_composes_create_upload_index():
     # not the original display name.
     m_upload.assert_called_once_with(
         "MyKB-abc-uuid",
-        "./markdown",
+        source_dir,
         pattern="**/*.md",
         verbose=False,
     )
@@ -70,7 +79,7 @@ def test_setup_from_directory_composes_create_upload_index():
     assert result["index"]["index_status"] == "INDEXED"
 
 
-def test_setup_from_directory_respects_append_uuid_false():
+def test_setup_from_directory_respects_append_uuid_false(source_dir):
     """When append_uuid=False, the create() call name flows verbatim."""
     svc = _make_service()
     with (
@@ -82,7 +91,7 @@ def test_setup_from_directory_respects_append_uuid_false():
         m_upload.return_value = []
         m_index.return_value = {"index_status": "INDEXED"}
 
-        svc.setup_from_directory("ExactName", "./dir", append_uuid=False)
+        svc.setup_from_directory("ExactName", source_dir, append_uuid=False)
 
     m_create.assert_called_once_with(
         "ExactName",
@@ -92,13 +101,13 @@ def test_setup_from_directory_respects_append_uuid_false():
     )
     m_upload.assert_called_once_with(
         "ExactName",
-        "./dir",
+        source_dir,
         pattern="*.md",
         verbose=True,
     )
 
 
-def test_setup_from_directory_propagates_wait_false():
+def test_setup_from_directory_propagates_wait_false(source_dir):
     svc = _make_service()
     with (
         patch.object(svc, "create") as m_create,
@@ -111,7 +120,7 @@ def test_setup_from_directory_propagates_wait_false():
 
         svc.setup_from_directory(
             "KB",
-            "./dir",
+            source_dir,
             wait_for_index=False,
             index_timeout=42,
         )
