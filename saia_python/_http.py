@@ -30,8 +30,8 @@ log = logging.getLogger(__name__)
 # :class:`requests.Session` has NO default timeout, so a request the server
 # accepts but never answers — common while an arcana is locked mid-(re)index —
 # blocks forever on the socket read. Long-running "data-plane" calls (chat
-# completions, voice transcription, document conversion) deliberately do not
-# inherit this cap, since they can legitimately run for minutes.
+# completions, voice transcription, document conversion) can legitimately run
+# for minutes, so they use the longer GENERATION_TIMEOUT and UPLOAD_TIMEOUT.
 DEFAULT_TIMEOUT: tuple[float, float] = (10.0, 60.0)
 
 #: A request timeout: seconds, ``(connect, read)`` seconds, or ``None`` for none.
@@ -42,6 +42,12 @@ Timeout = float | tuple[float, float] | None
 #: a stream. It is long because a model may think for minutes, but finite,
 #: because ``requests`` alone would wait forever.
 GENERATION_TIMEOUT: tuple[float, float] = (10.0, 300.0)
+
+#: Default timeout of the calls that send a file to be processed (voice,
+#: documents). One number for both parts, because the connect part also limits the
+#: time ``requests`` takes to send the body: with 10 seconds a large file on a slow
+#: line would fail.
+UPLOAD_TIMEOUT: float = GENERATION_TIMEOUT[1]
 
 
 @dataclass

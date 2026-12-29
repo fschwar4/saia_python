@@ -41,6 +41,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   or `(connect, read)` seconds, `None` for no limit. Before, it was sent to SAIA
   in the request body and had no effect here. Raise it if you wait longer for an
   answer without `stream=True`.
+- **Voice and document calls give up after 300 seconds without an answer.** They
+  waited forever, too. `timeout=` sets the limit per call on `voice.transcribe()`,
+  `voice.translate()`, `documents.convert()`, `convert_to_markdown()` and
+  `convert_to_html()`. Raise it for a long recording or document, whose result
+  comes in one piece.
 
 ### Fixed
 
@@ -66,6 +71,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   variable, and an empty value counts as not set. This also holds for
   `SAIA_USERNAME` and the ARCANA IDs. `export KEY=...` and a comment after the
   value (`KEY=... # note`) are understood too.
+- **A project's `config.toml` no longer hides the one in the home directory.** As
+  with `.env`, the nearer file now wins per value, and an empty value counts as not
+  set. The `ids` array is one value, and a project's first id stays its default
+  even if the home directory's file sets `default`. Both files are read now, so an
+  invalid one in the home directory raises the `ValueError` that names it, also
+  when the project has its own. `load_config()` returns a plain dict.
+- **Adding or removing an ARCANA ID takes effect with two `config.toml` files.**
+  `add_arcana_to_config()` and `create(update_toml=True)` append to the `ids` array
+  in use, also when that is the one in the home directory.
+  `remove_arcana_from_config()` and `delete(update_toml=True)` remove the ID from
+  both files and no longer write a file that does not hold it.
+- **A `config.toml` that cannot be read is no longer overwritten.** Adding an ID to
+  a file that is not UTF-8 replaced its content; it now raises a `ValueError`.
 - **Streams keep every character.** SSE is now read as UTF-8 even if the server
   names no charset (the sync client assumed Latin-1), and a raw U+2028 or similar
   character in the text no longer drops a chunk, sync and async.

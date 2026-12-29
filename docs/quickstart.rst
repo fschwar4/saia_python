@@ -203,6 +203,11 @@ Raise it for a long answer without ``stream=True``; ``None`` waits forever:
 
    client.chat.completions.create(model=..., messages=[...], timeout=900)
 
+``client.voice`` and ``client.documents`` take the same ``timeout``. Their default
+is ``300``, for sending the file and for the answer. The answer comes in one piece,
+so raise it for a long recording or document. In a ``(connect, read)`` pair, the
+connect part also limits how long sending the file may take.
+
 
 Tool Use (Function Calling)
 ---------------------------

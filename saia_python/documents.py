@@ -7,7 +7,13 @@ import json
 from dataclasses import dataclass, field
 from pathlib import Path, PureWindowsPath
 
-from ._http import RetryPolicy, execute, resolve_retry
+from ._http import (
+    UPLOAD_TIMEOUT,
+    RetryPolicy,
+    Timeout,
+    execute,
+    resolve_retry,
+)
 from ._service import Service
 from .exceptions import raise_for_status
 
@@ -160,6 +166,7 @@ class DocumentService(Service):
         extract_tables_as_images: bool | None = None,
         image_resolution_scale: int | None = None,
         retry: RetryPolicy | bool | None = None,
+        timeout: Timeout = UPLOAD_TIMEOUT,
     ) -> ConversionResult:
         """Convert a document using the Docling service.
 
@@ -170,6 +177,13 @@ class DocumentService(Service):
             extract_tables_as_images: If ``True``, render tables as images
                 instead of structured text.
             image_resolution_scale: Image quality multiplier (1–4).
+            retry: Overrides the service's rate-limit retry policy for this
+                call (``False`` fails fast on a 429).
+            timeout: Seconds, or ``(connect, read)`` seconds, to wait for the
+                server; ``None`` waits forever. The connect part also covers
+                sending the file, the read part the whole conversion, so raise it
+                for a long document. A server that stays silent raises
+                :class:`requests.exceptions.ReadTimeout`.
 
         Returns:
             A :class:`ConversionResult` with the converted content and
@@ -192,6 +206,7 @@ class DocumentService(Service):
             idempotent=True,
             params=params,
             files={"document": document},
+            timeout=timeout,
         )
         raise_for_status(resp)
         data = resp.json()
@@ -215,7 +230,8 @@ class DocumentService(Service):
 
         Args:
             file_path: Path to the document file.
-            **kwargs: Additional parameters passed to :meth:`convert`.
+            **kwargs: Additional parameters passed to :meth:`convert`, such as
+                ``timeout``.
 
         Returns:
             The markdown content as a string.
@@ -227,7 +243,8 @@ class DocumentService(Service):
 
         Args:
             file_path: Path to the document file.
-            **kwargs: Additional parameters passed to :meth:`convert`.
+            **kwargs: Additional parameters passed to :meth:`convert`, such as
+                ``timeout``.
 
         Returns:
             The HTML content as a string.

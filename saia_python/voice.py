@@ -7,7 +7,14 @@ import threading
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from ._http import RetryPolicy, execute, new_session_like, resolve_retry
+from ._http import (
+    UPLOAD_TIMEOUT,
+    RetryPolicy,
+    Timeout,
+    execute,
+    new_session_like,
+    resolve_retry,
+)
 from ._service import Service
 from .exceptions import raise_for_status
 
@@ -32,6 +39,7 @@ class VoiceService(Service):
         language: str | None = None,
         wait: bool = True,
         retry: RetryPolicy | bool | None = None,
+        timeout: Timeout = UPLOAD_TIMEOUT,
     ) -> str | concurrent.futures.Future[str]:
         """Transcribe an audio file to text.
 
@@ -47,6 +55,13 @@ class VoiceService(Service):
                 does not block. Resolve it with ``.result()`` (which
                 re-raises any error), poll with ``.done()``, or attach
                 ``.add_done_callback(...)``.
+            retry: Overrides the service's rate-limit retry policy for this
+                call (``False`` fails fast on a 429).
+            timeout: Seconds, or ``(connect, read)`` seconds, to wait for the
+                server; ``None`` waits forever. The connect part also covers
+                sending the file, the read part the whole transcription, so
+                raise it for a long recording. A server that stays silent raises
+                :class:`requests.exceptions.ReadTimeout`.
 
         Returns:
             The transcription string when ``wait=True``; otherwise a
@@ -70,6 +85,7 @@ class VoiceService(Service):
             language=language,
             wait=wait,
             retry=retry,
+            timeout=timeout,
         )
 
     def translate(
@@ -80,6 +96,7 @@ class VoiceService(Service):
         response_format: str = "text",
         wait: bool = True,
         retry: RetryPolicy | bool | None = None,
+        timeout: Timeout = UPLOAD_TIMEOUT,
     ) -> str | concurrent.futures.Future[str]:
         """Translate an audio file to English text.
 
@@ -91,6 +108,10 @@ class VoiceService(Service):
                 return it as a string. If ``False``, submit on a background
                 thread and return a :class:`concurrent.futures.Future` that
                 resolves to the translation (see :meth:`transcribe`).
+            retry: Overrides the service's rate-limit retry policy for this
+                call (``False`` fails fast on a 429).
+            timeout: How long to wait for the server, as in
+                :meth:`transcribe`.
 
         Returns:
             The English translation string when ``wait=True``; otherwise a
@@ -103,6 +124,7 @@ class VoiceService(Service):
             response_format=response_format,
             wait=wait,
             retry=retry,
+            timeout=timeout,
         )
 
     def _new_session(self) -> requests.Session:
@@ -126,6 +148,7 @@ class VoiceService(Service):
         language: str | None = None,
         wait: bool = True,
         retry: RetryPolicy | bool | None = None,
+        timeout: Timeout = UPLOAD_TIMEOUT,
     ) -> str | concurrent.futures.Future[str]:
         file_path = Path(file_path)
         policy = resolve_retry(self._retry, retry)
@@ -146,6 +169,7 @@ class VoiceService(Service):
                 idempotent=True,
                 data=data,
                 files={"file": file_field},
+                timeout=timeout,
             )
             raise_for_status(resp)
 

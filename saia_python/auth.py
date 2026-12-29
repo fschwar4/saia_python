@@ -5,14 +5,17 @@ Configuration is split across two files:
 - ``.env`` — secrets only (API key, optionally a single default ARCANA ID)
 - ``config.toml`` — structured settings (username, base URL, ARCANA IDs, etc.)
 
-Both files are searched in the current working directory, then the home directory.
+Both files are read from the current working directory and the home directory. The
+nearer file wins for each value it sets; the other one supplies the rest.
 """
 
 from __future__ import annotations
 
 import os
 import re
+from functools import reduce
 from pathlib import Path
+from typing import Any
 
 import tomlkit
 
@@ -96,17 +99,21 @@ def _find_dotenv() -> dict[str, str]:
 # ---------------------------------------------------------------------------
 
 
-def _load_toml(path: Path) -> tomlkit.TOMLDocument:
+def _load_toml(path: Path, *, to_edit: bool = False) -> tomlkit.TOMLDocument:
     """Load a TOML file as a tomlkit document (preserves comments).
 
-    Returns an empty TOMLDocument if the file cannot be read.
+    Returns an empty TOMLDocument if the file cannot be read, unless ``to_edit``
+    says that the document will be written back: that would erase the file.
 
     Raises:
-        ValueError: If the file exists but contains invalid TOML.
+        ValueError: If the file exists but contains invalid TOML, or if it
+            cannot be read and ``to_edit`` is set.
     """
     try:
         content = path.read_text(encoding="utf-8")
-    except (OSError, UnicodeDecodeError):
+    except (OSError, UnicodeDecodeError) as e:
+        if to_edit:
+            raise ValueError(f"Cannot read {path}, left unchanged: {e}") from e
         return tomlkit.document()
     try:
         return tomlkit.parse(content)
@@ -116,33 +123,71 @@ def _load_toml(path: Path) -> tomlkit.TOMLDocument:
         ) from e
 
 
-def _find_config() -> dict:
-    """Find and parse the first config.toml in search dirs."""
-    for directory in _search_dirs():
-        candidate = directory / _CONFIG_FILE
-        if candidate.exists():
-            return _load_toml(candidate)
-    return {}
+def _config_paths() -> list[Path]:
+    """Return the config.toml files that exist, the nearest first."""
+    paths = [directory / _CONFIG_FILE for directory in _search_dirs()]
+    return [path for path in paths if path.exists()]
+
+
+def _is_unset(value: Any) -> bool:
+    """Whether a config value counts as not set: missing, blank, or a list of such."""
+    if isinstance(value, list):
+        return all(_is_unset(item) for item in value)
+    return value is None or (isinstance(value, str) and not value.strip())
+
+
+def _merge_config(near: dict, far: dict) -> dict:
+    """Return ``near`` completed by the values that only ``far`` sets.
+
+    Tables are merged key by key; an array is one value.
+    """
+    merged = dict(near)
+    for key, value in far.items():
+        mine = near.get(key)
+        if isinstance(mine, dict) and isinstance(value, dict):
+            merged[key] = _merge_config(mine, value)
+        elif _is_unset(mine):
+            merged[key] = value
+    return merged
+
+
+def _load_configs() -> list[dict]:
+    """Parse the config.toml files that exist, the nearest first."""
+    return [_load_toml(path).unwrap() for path in _config_paths()]
 
 
 def load_config() -> dict:
-    """Load the full ``config.toml`` as a dict.
+    """Load the ``config.toml`` files as one dict.
 
-    Searches the current working directory, then the home directory.
+    Reads the one in the current working directory and the one in the home
+    directory. For each value the nearer file wins, so a project's file overrides
+    the one in the home directory without hiding the values it does not set.
+    An empty value counts as not set, and an array is one value.
 
     Returns:
-        The parsed TOML dict, or an empty dict if not found.
+        The parsed TOML dict, or an empty dict if there is no file.
     """
-    return _find_config()
+    return reduce(_merge_config, _load_configs(), {})
 
 
 def _find_config_path() -> Path:
-    """Return the path to config.toml (existing or default to cwd)."""
-    for directory in _search_dirs():
-        candidate = directory / _CONFIG_FILE
-        if candidate.exists():
-            return candidate
-    return Path.cwd() / _CONFIG_FILE
+    """Return the path to config.toml (nearest existing or default to cwd)."""
+    return next(iter(_config_paths()), Path.cwd() / _CONFIG_FILE)
+
+
+def _find_ids_path() -> Path:
+    """Return the config.toml that a new entry of ``[saia.arcana] ids`` belongs in.
+
+    That is the file whose array is in effect: a new array in a nearer file would
+    hide the ids that are already there. Without any array it is the file that
+    sets the ``default``, which a first id in a nearer file would replace.
+    """
+    for key in ("ids", "default"):
+        for path in _config_paths():
+            arcana = _load_toml(path).get("saia", {}).get("arcana", {})
+            if not _is_unset(arcana.get(key)):
+                return path
+    return _find_config_path()
 
 
 def _write_toml(path: Path, data) -> None:
@@ -154,8 +199,9 @@ def add_arcana_to_config(arcana_id: str, *, label: str | None = None) -> Path:
     """Add an ARCANA ID to ``config.toml``.
 
     Preserves existing comments and formatting. If ``label`` is provided,
-    adds to ``[saia.arcana.labels]``. Otherwise appends to
-    ``[saia.arcana] ids`` array.
+    adds to ``[saia.arcana.labels]`` in the nearest file. Otherwise appends to
+    the ``[saia.arcana] ids`` array in effect, which can be the one in the home
+    directory's file: a second array in the project's file would hide it.
 
     Args:
         arcana_id: The full ``owner/name`` ARCANA ID.
@@ -164,8 +210,8 @@ def add_arcana_to_config(arcana_id: str, *, label: str | None = None) -> Path:
     Returns:
         The path to the updated config.toml.
     """
-    path = _find_config_path()
-    doc = _load_toml(path) if path.exists() else tomlkit.document()
+    path = _find_config_path() if label else _find_ids_path()
+    doc = _load_toml(path, to_edit=True) if path.exists() else tomlkit.document()
 
     if "saia" not in doc:
         doc.add("saia", tomlkit.table())
@@ -194,19 +240,24 @@ def remove_arcana_from_config(arcana_id: str) -> Path:
 
     Preserves existing comments and formatting. Removes the ID from
     ``[saia.arcana] ids``, ``[saia.arcana] default``, and any matching
-    entry in ``[saia.arcana.labels]``.
+    entry in ``[saia.arcana.labels]``, in the current working directory's file and
+    in the home directory's: left in one of them, it would stay in effect. A file
+    without the ID is not written.
 
     Args:
         arcana_id: The full ``owner/name`` ARCANA ID to remove.
 
     Returns:
-        The path to the updated config.toml.
+        The path to the updated config.toml, the nearest one if both were.
     """
-    path = _find_config_path()
-    if not path.exists():
-        return path
+    updated = [path for path in _config_paths() if _remove_arcana(path, arcana_id)]
+    return updated[0] if updated else _find_config_path()
 
+
+def _remove_arcana(path: Path, arcana_id: str) -> bool:
+    """Remove an ARCANA ID from one config.toml; return whether it was there."""
     doc = _load_toml(path)
+    before = tomlkit.dumps(doc)
     arcana = doc.get("saia", {}).get("arcana", {})
 
     # Remove from ids array
@@ -224,8 +275,10 @@ def remove_arcana_from_config(arcana_id: str) -> Path:
     for k in to_remove:
         del labels[k]
 
+    if tomlkit.dumps(doc) == before:
+        return False
     _write_toml(path, doc)
-    return path
+    return True
 
 
 # ---------------------------------------------------------------------------
@@ -333,6 +386,9 @@ def load_arcana_ids() -> dict[str, str]:
     3. First element of ``[saia.arcana] ids`` in ``config.toml``
     4. First ``SAIA_ARCANA_ID_XX`` key (by file/env order, not sorted)
 
+    With a ``config.toml`` in both the current working and the home directory, 2
+    and 3 are taken from the nearer file if it has either.
+
     Additional IDs from ``config.toml`` arrays and numbered env vars are
     included under their respective labels.
 
@@ -346,14 +402,18 @@ def load_arcana_ids() -> dict[str, str]:
         Returns an empty dict if no ARCANA IDs are found.
     """
     dotenv = _find_dotenv()
-    config = _find_config()
+    configs = _load_configs()
+    config: dict = reduce(_merge_config, configs, {})
     arcana_cfg = config.get("saia", {}).get("arcana", {})
 
     # Merge env vars + .env (env vars win)
     env_merged = {**dotenv, **os.environ}
 
     result: dict[str, str] = {}
-    default: str | None = None
+
+    # Priority 2 and 3, file by file: the first id of a project is not overruled
+    # by the default in the home directory.
+    default = next(filter(None, map(_default_arcana_of, configs)), None)
 
     # --- Collect from config.toml ---
 
@@ -369,15 +429,6 @@ def load_arcana_ids() -> dict[str, str]:
         for i, item in enumerate(ids_list):
             if isinstance(item, str) and item.strip():
                 result[str(i)] = item.strip()
-        # Priority 3: first element of ids array
-        if ids_list and isinstance(ids_list[0], str) and ids_list[0].strip():
-            default = ids_list[0].strip()
-
-    # Single default: [saia.arcana] default = "..."
-    toml_default = arcana_cfg.get("default", "")
-    if isinstance(toml_default, str) and toml_default.strip():
-        # Priority 2: explicit default in config.toml
-        default = toml_default.strip()
 
     # --- Collect from env vars / .env ---
 
@@ -408,6 +459,17 @@ def load_arcana_ids() -> dict[str, str]:
     result = _resolve_owner_prefix(result, config, env_merged)
 
     return result
+
+
+def _default_arcana_of(config: dict) -> str | None:
+    """The default ARCANA ID one config.toml names: ``default``, else its first id."""
+    arcana_cfg = config.get("saia", {}).get("arcana", {})
+    ids = arcana_cfg.get("ids")
+    first = ids[0] if isinstance(ids, list) and ids else None
+    for value in (arcana_cfg.get("default"), first):
+        if isinstance(value, str) and value.strip():
+            return value.strip()
+    return None
 
 
 def _resolve_owner_prefix(
@@ -487,7 +549,7 @@ def load_username() -> str | None:
     if value:
         return value
 
-    config = _find_config()
+    config = load_config()
     value = config.get("saia", {}).get("username", "")
     if isinstance(value, str) and value.strip():
         return value.strip()

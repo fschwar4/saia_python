@@ -106,6 +106,22 @@ Test Inventory
    * - ``test_all_sources_merge``
      - All sources (env, toml ids, toml labels, numbered) merge into one dict
 
+``test_auth.py`` — Two ``config.toml`` Files
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+.. list-table::
+   :header-rows: 1
+   :widths: 50 50
+
+   * - Test
+     - Purpose
+   * - ``TestTwoConfigFiles``
+     - The project's file wins per value and does not hide the rest of the
+       home directory's file
+   * - ``TestWriteWithTwoConfigFiles``
+     - Adding and removing an ARCANA ID takes effect, copies nothing between the
+       files and keeps their content
+
 ``test_auth.py`` — Legacy Removal
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 

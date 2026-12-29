@@ -1,4 +1,4 @@
-"""Generating calls give up on a server that never answers.
+"""Generating calls and file conversions give up on a server that never answers.
 
 ``requests`` waits forever unless told otherwise. ``timeout=`` belongs to the
 HTTP call, not into the JSON body, where SAIA would ignore it.
@@ -12,7 +12,7 @@ import pytest
 import requests
 
 from saia_python import SAIAClient
-from saia_python._http import GENERATION_TIMEOUT
+from saia_python._http import GENERATION_TIMEOUT, UPLOAD_TIMEOUT
 
 from ._async_fakes import FakeAsyncClient, FakeAsyncResponse
 
@@ -24,7 +24,23 @@ _CALLS = {
     "arcana": lambda c, **kw: c.arcana.chat("m", [], "o/kb", **kw),
 }
 every_call = pytest.mark.parametrize("call", _CALLS.values(), ids=_CALLS)
+# Voice and documents exist on the sync client only.
+_FILE_CALLS = {
+    "transcribe": lambda c, f, **kw: c.voice.transcribe(f, **kw),
+    "translate": lambda c, f, **kw: c.voice.translate(f, **kw),
+    "convert": lambda c, f, **kw: c.documents.convert(f, **kw),
+    "to_markdown": lambda c, f, **kw: c.documents.convert_to_markdown(f, **kw),
+    "to_html": lambda c, f, **kw: c.documents.convert_to_html(f, **kw),
+}
+every_file_call = pytest.mark.parametrize("call", _FILE_CALLS.values(), ids=_FILE_CALLS)
 with_and_without_stream = pytest.mark.parametrize("stream", [False, True])
+
+
+@pytest.fixture
+def a_file(tmp_path):
+    path = tmp_path / "a.bin"
+    path.write_bytes(b"data")
+    return path
 
 
 @pytest.fixture(autouse=True)
@@ -58,6 +74,27 @@ def test_sync_calls_pass_the_timeout_to_requests(call, stream, given, sent):
     assert "timeout" not in client._session.sent["json"]
 
 
+@every_file_call
+@pytest.mark.parametrize(
+    "given, sent",
+    [
+        ({}, UPLOAD_TIMEOUT),
+        ({"timeout": (3, 900)}, (3, 900)),
+        ({"timeout": None}, None),
+    ],
+)
+def test_file_calls_pass_the_timeout_to_requests(call, a_file, given, sent):
+    client = SAIAClient(api_key="k", base_url="https://x/v1")
+    client._session = _Session()
+    call(client, a_file, **given)
+    assert client._session.sent["timeout"] == sent
+
+
+def test_sending_a_file_may_take_as_long_as_processing_it():
+    """``requests`` limits sending the body by the connect part of the timeout."""
+    assert UPLOAD_TIMEOUT == GENERATION_TIMEOUT[1] == 300
+
+
 @every_call
 @with_and_without_stream
 def test_async_calls_pass_the_timeout_to_httpx(call, stream):
@@ -89,9 +126,21 @@ def test_the_async_client_uses_the_same_default():
     assert (timeout.connect, timeout.read) == GENERATION_TIMEOUT
 
 
-def test_a_silent_server_does_not_block_forever():
+@pytest.fixture
+def silent_client():
     with socket.create_server(("127.0.0.1", 0)) as server:  # accepts, never answers
         url = f"http://127.0.0.1:{server.getsockname()[1]}/v1"
-        client = SAIAClient(api_key="k", base_url=url)
-        with pytest.raises(requests.exceptions.ReadTimeout):
-            client.chat.completions.create("m", [], timeout=0.2)
+        yield SAIAClient(api_key="k", base_url=url)
+
+
+def test_a_silent_server_does_not_block_forever(silent_client):
+    with pytest.raises(requests.exceptions.ReadTimeout):
+        silent_client.chat.completions.create("m", [], timeout=0.2)
+
+
+def test_a_silent_server_does_not_block_a_file_call_forever(silent_client, a_file):
+    with pytest.raises(requests.exceptions.ReadTimeout):
+        silent_client.documents.convert(a_file, timeout=0.2)
+    future = silent_client.voice.transcribe(a_file, wait=False, timeout=0.2)
+    with pytest.raises(requests.exceptions.ReadTimeout):
+        future.result(timeout=5)

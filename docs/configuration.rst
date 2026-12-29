@@ -6,9 +6,11 @@ Configuration is split across two files with distinct responsibilities:
 - ``.env`` — **secrets and environment-specific overrides** (excluded from version control)
 - ``config.toml`` — **structured application settings** (safe to commit)
 
-Both files are searched first in the current working directory, then in the
-home directory. Environment variables always take precedence over file-based
-values.
+Both files are read from the current working directory and from the home
+directory. For each value the nearer file wins, so a project's file overrides the
+one in the home directory without hiding the values it does not set. An empty
+value counts as not set. Environment variables always take precedence over
+file-based values.
 
 
 ``.env`` — Secrets
@@ -105,6 +107,15 @@ Key reference:
    * - ``[saia.arcana.labels]``
      - table
      - Named ARCANA IDs for direct access by label.
+
+With a ``config.toml`` in the project and one in the home directory:
+
+- Every key counts on its own, also each label in ``[saia.arcana.labels]``. The
+  ``ids`` array is one value: the nearer array replaces the other one.
+- The default ARCANA ID comes from the nearer file that has a ``default`` or
+  ``ids``. So the first of a project's ``ids`` is not overruled by a ``default``
+  in the home directory.
+- Both files must be valid TOML; otherwise a ``ValueError`` names the broken one.
 
 Loading in code:
 

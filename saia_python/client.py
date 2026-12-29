@@ -47,7 +47,8 @@ class SAIAClient:
             request but never responds (e.g. while an arcana is locked
             mid-(re)index). A single ``float`` applies to both phases; pass
             ``None`` to disable. Defaults to ``(10, 60)``. The calls that
-            generate text take their own ``timeout`` (default ``(10, 300)``).
+            generate text take their own ``timeout`` (default ``(10, 300)``),
+            and so do voice and document conversion (default 300).
         retry: Rate-limit handling policy (:class:`~saia_python.RetryPolicy`),
             forwarded to the data-plane services (chat, completions,
             responses, messages, ARCANA chat, documents, voice). **On by default** — a 429 on an idempotent call is waited

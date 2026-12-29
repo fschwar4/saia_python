@@ -35,6 +35,10 @@ determines the ``"default"`` entry in the dict returned by
      - Lowest priority. Numbered env vars are a fallback for environments
        where ``config.toml`` is unavailable.
 
+With a ``config.toml`` in both the project and the home directory, priorities 2
+and 3 are taken from the nearer file if it has either (see
+:doc:`configuration`).
+
 All sources are merged into a single dict. The priority chain only
 determines which value receives the ``"default"`` key:
 
@@ -133,6 +137,14 @@ to automatically add or remove the arcana ID in ``config.toml``:
 
    # Delete and remove from config.toml
    client.arcana.delete("saiauser123/MyArcana-...", update_toml=True)
+
+With a ``config.toml`` in both the project and the home directory, a change goes
+where it takes effect. A new ID joins the ``ids`` array in use, even if that is the
+one in the home directory, because a second array in the project would hide it. If
+there is no array, it goes to the file that sets the ``default``, else to the
+nearest file. A label goes to the nearest file. A deleted ID is removed from both
+files. Nothing is copied from one file to the other, and a new file is created only
+if there is none.
 
 
 OpenAI Compatibility Layer

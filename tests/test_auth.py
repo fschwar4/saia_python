@@ -7,7 +7,15 @@ import pytest
 
 from saia_python._http import RetryPolicy
 from saia_python.arcana import ArcanaService, extract_arcana_name
-from saia_python.auth import load_api_key, load_arcana_ids, load_username
+from saia_python.auth import (
+    add_arcana_to_config,
+    load_api_key,
+    load_arcana_ids,
+    load_config,
+    load_username,
+    remove_arcana_from_config,
+    resolve_base_url,
+)
 
 
 def _clear_arcana_env(monkeypatch):
@@ -331,6 +339,151 @@ class TestLoadUsername:
         monkeypatch.delenv("SAIA_USERNAME", raising=False)
         monkeypatch.chdir(tmp_path)
         assert load_username() is None
+
+
+# ---------------------------------------------------------------------------
+# config.toml in the project and in the home directory
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def configs(monkeypatch, tmp_path):
+    """Return ``write(home=..., project=...)`` and the two config.toml paths."""
+    paths = {}
+    for name in ("home", "project"):
+        (tmp_path / name).mkdir()
+        paths[name] = tmp_path / name / "config.toml"
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path / "home"))
+    monkeypatch.chdir(tmp_path / "project")
+
+    def write(**files):
+        for name, text in files.items():
+            paths[name].write_text(text, encoding="utf-8")
+        return paths["home"], paths["project"]
+
+    return write
+
+
+class TestTwoConfigFiles:
+    """The nearer config.toml wins per value and hides nothing else."""
+
+    def test_the_project_file_does_not_hide_the_home_one(self, configs):
+        configs(
+            home='[saia]\nusername = "home"\nbase_url = "https://example.com/v1"\n'
+            '[saia.arcana.labels]\na = "o/home-a"\nb = "o/home-b"\n',
+            project='[saia]\nusername = "project"\nbase_url = " "\n'
+            '[saia.arcana.labels]\na = "o/project-a"\n',
+        )
+        assert load_username() == "project"
+        assert resolve_base_url() == "https://example.com/v1"  # blank counts as not set
+        assert load_arcana_ids() == {"a": "o/project-a", "b": "o/home-b"}
+        assert load_config()["saia"]["arcana"]["labels"]["b"] == "o/home-b"
+
+    def test_an_array_is_one_value(self, configs):
+        home = '[saia.arcana]\nids = ["o/x", "o/y"]\n'
+        configs(home=home, project='[saia.arcana]\nids = ["o/a"]\n')
+        assert load_arcana_ids() == {"0": "o/a", "default": "o/a"}
+        configs(project="[saia.arcana]\nids = []\n")
+        assert load_arcana_ids() == {"0": "o/x", "1": "o/y", "default": "o/x"}
+
+    def test_the_default_comes_from_the_nearer_file(self, configs):
+        """A project's first id is its default, whatever the home file says."""
+        configs(
+            home='[saia.arcana]\ndefault = "o/home"\n',
+            project='[saia.arcana]\nids = ["o/project"]\n',
+        )
+        assert load_arcana_ids()["default"] == "o/project"
+        configs(project='[saia]\nusername = "u"\n')
+        assert load_arcana_ids()["default"] == "o/home"
+
+    def test_one_file_is_returned_as_it_is(self, configs):
+        configs(home='[saia]\nusername = ""\n[other]\nn = 0\nids = []\n')
+        assert load_config() == {"saia": {"username": ""}, "other": {"n": 0, "ids": []}}
+
+    def test_an_invalid_file_is_named(self, configs):
+        home, _ = configs(home="[saia\n", project='[saia]\nusername = "u"\n')
+        with pytest.raises(ValueError, match="Invalid TOML in .*home"):
+            load_config()
+
+
+class TestWriteWithTwoConfigFiles:
+    """A change takes effect, stays in one place and keeps the rest."""
+
+    HOME = '# mine\n[saia]\nusername = "home"\n\n[saia.arcana]\n'
+    PROJECT = '# project\n[saia]\nbase_url = "https://example.org/v1"\n'
+
+    def test_a_new_id_joins_the_array_in_effect(self, configs):
+        home, project = configs(
+            home=self.HOME + 'ids = ["o/a"]  # used daily\n', project=self.PROJECT
+        )
+        assert add_arcana_to_config("o/new") == home
+        assert home.read_text() == self.HOME + 'ids = ["o/a", "o/new"]  # used daily\n'
+        assert project.read_text() == self.PROJECT
+        assert load_arcana_ids() == {"0": "o/a", "1": "o/new", "default": "o/a"}
+
+    def test_a_new_id_does_not_replace_the_default(self, configs):
+        home, project = configs(
+            home=self.HOME + 'default = "o/a"\n', project=self.PROJECT
+        )
+        assert add_arcana_to_config("o/new") == home
+        assert load_arcana_ids() == {"0": "o/new", "default": "o/a"}
+
+    def test_the_project_array_comes_first(self, configs):
+        text = '[saia.arcana]\nids = ["o/a"]\n'
+        home, project = configs(home=text, project=text)
+        assert add_arcana_to_config("o/new") == project
+        assert home.read_text() == text
+        assert load_arcana_ids()["1"] == "o/new"
+
+    def test_without_any_arcana_the_nearest_file_is_used(self, configs):
+        home, project = configs(home='[saia]\nusername = "u"\n')
+        assert add_arcana_to_config("o/a") == home
+        assert not project.exists()  # an existing file is updated, none created
+        home, project = configs(home='[saia]\nusername = "u"\n', project=self.PROJECT)
+        assert add_arcana_to_config("o/b") == project
+        assert project.read_text().startswith(self.PROJECT)
+        assert "username" not in project.read_text()  # nothing is copied over
+
+    def test_without_any_file_the_project_gets_one(self, configs):
+        home, project = configs()
+        assert add_arcana_to_config("o/a") == project
+        assert not home.exists()
+        assert load_arcana_ids()["0"] == "o/a"
+
+    def test_a_label_goes_to_the_nearest_file(self, configs):
+        home_text = '[saia.arcana.labels]\nkb = "o/old"\nb = "o/b"\n'
+        home, project = configs(home=home_text, project=self.PROJECT)
+        assert add_arcana_to_config("o/new", label="kb") == project
+        assert home.read_text() == home_text
+        assert load_arcana_ids() == {"kb": "o/new", "b": "o/b"}
+
+    def test_a_removed_id_is_gone_from_both_files(self, configs):
+        home, project = configs(
+            home=self.HOME + 'default = "o/gone"\nids = ["o/gone", "o/a"]\n',
+            project='[saia.arcana.labels]\nkb = "o/gone"  # old\nb = "o/b"\n',
+        )
+        assert remove_arcana_from_config("o/gone") == project
+        assert "o/gone" not in load_arcana_ids().values()
+        assert home.read_text() == self.HOME + 'ids = ["o/a"]\n'
+        assert project.read_text() == '[saia.arcana.labels]\nb = "o/b"\n'
+
+    def test_only_a_file_with_the_id_is_written(self, configs):
+        home, project = configs(
+            home='[saia.arcana]\ndefault = "o/gone"\n', project=self.PROJECT
+        )
+        project.chmod(0o444)  # writing it would fail
+        assert remove_arcana_from_config("o/gone") == home
+        assert remove_arcana_from_config("o/gone") == project  # nothing left to do
+        assert load_arcana_ids() == {}
+
+    def test_an_unreadable_file_is_not_overwritten(self, configs):
+        _, project = configs(project="")
+        content = '[saia]\nusername = "Jürgen"\n'.encode("latin-1")
+        project.write_bytes(content)
+        with pytest.raises(ValueError, match="left unchanged"):
+            add_arcana_to_config("o/a")
+        assert project.read_bytes() == content
 
 
 # ---------------------------------------------------------------------------
