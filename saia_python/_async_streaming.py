@@ -29,6 +29,7 @@ from ._http import (
     _plan,
     _with_jitter,
 )
+from ._streaming import log_unreadable_chunk
 from .exceptions import raise_for_status
 from .rate_limits import parse_rate_limits
 
@@ -148,7 +149,7 @@ class AsyncSSEStream:
 
         Copies the sync :func:`~saia_python._streaming.iter_sse` decision logic
         verbatim: skip non-``data:`` lines, stop on ``[DONE]``, ``json.loads``
-        each payload, silently skip an unparseable one.
+        each payload, skip an unparseable one with a logged warning.
         """
         if self.status_code >= 400:
             await self._response.aread()
@@ -161,9 +162,11 @@ class AsyncSSEStream:
                 if payload == "[DONE]":
                     return
                 try:
-                    yield json.loads(payload)
-                except json.JSONDecodeError:
-                    continue
+                    chunk = json.loads(payload)
+                except json.JSONDecodeError as exc:
+                    log_unreadable_chunk(payload, exc)
+                else:
+                    yield chunk
         finally:
             await self.aclose()
 

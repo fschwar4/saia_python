@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 from collections.abc import Generator
 from typing import TYPE_CHECKING
 
@@ -12,12 +13,31 @@ from .rate_limits import parse_rate_limits
 if TYPE_CHECKING:
     import requests
 
+log = logging.getLogger(__name__)
+
+
+def log_unreadable_chunk(payload: str, error: json.JSONDecodeError) -> None:
+    """Warn that a stream chunk was skipped because it is not valid JSON.
+
+    Shared by the sync and the async stream. The message names the length and
+    the JSON error, not the payload, which may hold parts of the answer. An
+    empty ``data:`` line carries nothing, so it is no reason to warn.
+    """
+    if payload:
+        log.warning(
+            "SSE stream: skipped a chunk that is not valid JSON (%d characters, "
+            "%s); part of the answer may be missing",
+            len(payload),
+            error,
+        )
+
 
 def iter_sse(response: requests.Response) -> Generator[dict, None, None]:
     """Yield parsed JSON chunks from an SSE stream.
 
     Handles the ``data: {...}`` / ``data: [DONE]`` protocol used by
-    the OpenAI-compatible SAIA API.
+    the OpenAI-compatible SAIA API. A chunk that is not valid JSON is skipped
+    with a logged warning; the stream goes on.
 
     Args:
         response: A streaming :class:`requests.Response` (``stream=True``).
@@ -38,9 +58,11 @@ def iter_sse(response: requests.Response) -> Generator[dict, None, None]:
             if payload == "[DONE]":
                 return
             try:
-                yield json.loads(payload)
-            except json.JSONDecodeError:
-                continue
+                chunk = json.loads(payload)
+            except json.JSONDecodeError as exc:
+                log_unreadable_chunk(payload, exc)
+            else:
+                yield chunk
     finally:
         # Release the underlying connection back to the pool whether the
         # stream finished, hit [DONE], errored, or the consumer broke early

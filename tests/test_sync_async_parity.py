@@ -16,6 +16,7 @@ import pytest
 
 from saia_python import SAIAClient
 from saia_python._service import Service
+from saia_python._streaming import iter_sse
 from saia_python.aio import (
     AsyncArcanaService,
     AsyncChatService,
@@ -24,6 +25,7 @@ from saia_python.aio import (
     AsyncModelsService,
     AsyncResponsesService,
     AsyncSAIAClient,
+    AsyncSSEStream,
     _AsyncService,
 )
 from saia_python.arcana import ArcanaService
@@ -248,3 +250,35 @@ def test_create_posts_the_same_request_on_both_sides(sync_cls, async_cls, route,
     assert sync_result == aio_result
     assert session.post.call_args.args[0] == client.calls[0]["url"] == _BASE + route
     assert session.post.call_args.kwargs["json"] == client.calls[0]["json"]
+
+
+# --- streams ----------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "payload, warns",
+    [
+        ('{"choices": [{"delta": {"content": "private te', True),  # cut off
+        ("private text", True),
+        ("", False),  # an empty data line carries nothing
+    ],
+)
+def test_an_unreadable_chunk_is_skipped_with_a_warning(payload, warns, caplog):
+    lines = ['data: {"n": 1}', f"data: {payload}", 'data: {"n": 2}', "data: [DONE]"]
+    response = _sync_response(None)
+    response.iter_lines.return_value = iter(lines)
+    fake = FakeAsyncClient(stream_responses=[FakeAsyncResponse(200, lines=lines)])
+
+    async def _run():
+        stream = await AsyncSSEStream.open(fake, "u", json={})
+        return [chunk async for chunk in stream]
+
+    chunks = list(iter_sse(response))
+    assert chunks == asyncio.run(_run()) == [{"n": 1}, {"n": 2}]
+
+    warned = [r.getMessage() for r in caplog.records if r.levelname == "WARNING"]
+    assert len(warned) == (2 if warns else 0)  # one from each side
+    assert len(set(warned)) <= 1  # in the same words
+    for message in warned:
+        assert f"{len(payload)} characters" in message
+        assert "private" not in message  # the answer stays out of the log

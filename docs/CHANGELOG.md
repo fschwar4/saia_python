@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **A stream chunk that is not valid JSON is no longer skipped in silence.** The
+  sync and the async stream now log a warning with the chunk's length and the
+  JSON error, because part of the answer may be missing. The chunk's content is
+  not logged, and the stream goes on as before.
+
 ## [0.13.0] — 2026-12-29
 
 ### Added

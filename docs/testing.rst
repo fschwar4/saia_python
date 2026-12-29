@@ -232,7 +232,7 @@ earlier scheme's single reset.
    * - ``test_done_terminates``
      - Generator stops at ``data: [DONE]`` and does not yield after
    * - ``test_malformed_json_skipped``
-     - Invalid JSON lines are silently skipped
+     - Invalid JSON lines are skipped, the stream goes on
    * - ``test_no_space_after_data_colon``
      - ``data:{...}`` (no space) is handled correctly
    * - ``test_error_response_raises``
