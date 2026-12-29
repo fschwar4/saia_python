@@ -20,3 +20,11 @@ Configuration
    :maxdepth: 2
 
    configuration
+
+Changes at GWDG
+---------------
+
+.. toctree::
+   :maxdepth: 2
+
+   arcana_switch_off

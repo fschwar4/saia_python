@@ -50,13 +50,14 @@ from ._async_http import aexecute, apost_chat_completion, apost_generation
 from ._async_streaming import AsyncSSEStream
 from ._http import RetryPolicy, coerce_retry, resolve_retry
 from ._payloads import (
-    apply_arcana_fields,
     arcana_chat_headers,
     build_chat_body,
     build_completion_body,
     build_message_body,
     build_response_body,
+    with_arcana_fields,
 )
+from ._util import warn_arcana_switch_off
 from .auth import resolve_credentials
 from .exceptions import raise_for_status
 from .models import probe_model_id
@@ -409,6 +410,11 @@ class AsyncArcanaService:
     read-only management calls (:meth:`version`, :meth:`heartbeat`,
     :meth:`user_info`, :meth:`list`, :meth:`get`). Uploads, indexing, and
     directory sync stay on the sync :class:`~saia_python.arcana.ArcanaService`.
+
+    .. warning::
+
+       GWDG switches this API off in the second quarter of 2027. Creating the
+       service emits a :class:`FutureWarning`; see :doc:`/arcana_switch_off`.
     """
 
     def __init__(
@@ -420,6 +426,7 @@ class AsyncArcanaService:
         timeout: float | None = _CONTROL_PLANE_TIMEOUT,
         retry: RetryPolicy | bool | None = None,
     ):
+        warn_arcana_switch_off()
         self._client = client
         self._base_url = base_url
         self._arcana_base = f"{base_url}{_ARCANA_PATH}"
@@ -449,7 +456,7 @@ class AsyncArcanaService:
 
         The three-part ARCANA injection (``enable-tools`` + ``arcana.id`` body
         fields and the ``inference-service`` header) comes from the shared
-        :func:`~saia_python._payloads.apply_arcana_fields` /
+        :func:`~saia_python._payloads.with_arcana_fields` /
         :func:`~saia_python._payloads.arcana_chat_headers`, so it matches the
         sync :meth:`ArcanaService.chat`. One deliberate difference: the injection
         is applied **last**, so the retrieval fields cannot be disabled by a
@@ -463,7 +470,7 @@ class AsyncArcanaService:
             extra_headers: Extra headers merged into the request (e.g. an
                 ``X-Request-ID`` for cross-referencing upstream logs).
         """
-        body = apply_arcana_fields(
+        body = with_arcana_fields(
             build_chat_body(
                 model,
                 messages,

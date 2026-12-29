@@ -54,7 +54,7 @@ Wrapped Services
 - Responses API — OpenAI's Responses format on ``/responses``, stateless; not in GWDG's documentation (seen 2026-11-22), see :doc:`implementation`
 - Messages API — Anthropic's Messages format on ``/messages``, without the Anthropic SDK; not in GWDG's documentation (seen 2026-11-22), see :doc:`implementation`
 - `Voice AI <https://docs.hpc.gwdg.de/services/ai-services/voice-ai/index.html>`_ — audio transcription and translation (Whisper)
-- `ARCANA <https://docs.hpc.gwdg.de/services/ai-services/arcana/index.html>`_ — RAG: knowledge base management and retrieval-augmented chat
+- `ARCANA <https://docs.hpc.gwdg.de/services/ai-services/arcana/index.html>`_ — RAG: knowledge base management and retrieval-augmented chat; **switched off by GWDG in the second quarter of 2027**, see :doc:`arcana_switch_off`
 - `Documents (Docling) <https://docs.hpc.gwdg.de/services/ai-services/saia/index.html>`_ — PDF and document conversion to Markdown, HTML, JSON
 - `Models <https://docs.hpc.gwdg.de/services/ai-services/saia/index.html>`_ — list available models and probe tool-calling support
 - `Rate Limits <https://docs.hpc.gwdg.de/services/ai-services/saia/index.html>`_ — inspect current quota and usage

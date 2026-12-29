@@ -126,6 +126,10 @@ remain synchronous on `SAIAClient` — see
 
 ## Supported Services
 
+> **ARCANA ends in 2027.** GWDG switches the ARCANA API off in the second quarter
+> of 2027, and collections are not migrated automatically. The library emits a
+> `FutureWarning`; [what stops working and what to do](docs/arcana_switch_off.rst).
+
 | Service | Description | GWDG Docs |
 |---------|-------------|-----------|
 | **Chat AI** | Chat completions with streaming, tool calling, and structured output (Pydantic) | [Chat AI](https://docs.hpc.gwdg.de/services/ai-services/chat-ai/index.html) |

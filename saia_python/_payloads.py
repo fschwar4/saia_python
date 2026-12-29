@@ -21,6 +21,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from ._util import warn_arcana_switch_off
+
 #: The GWDG gateway value that opts a chat request into the ARCANA retrieval
 #: pipeline. Sent as the ``inference-service`` header (see
 #: :func:`arcana_chat_headers`); without it retrieval never fires.
@@ -141,6 +143,11 @@ def build_message_body(
     return body
 
 
+def with_arcana_fields(body: dict, arcana_id: str) -> dict:
+    """:func:`apply_arcana_fields` without the warning, for the package itself."""
+    return {**body, "enable-tools": True, "arcana": {"id": arcana_id}}
+
+
 def apply_arcana_fields(body: dict, arcana_id: str) -> dict:
     """Return ``body`` with the ARCANA RAG **body** fields injected.
 
@@ -150,8 +157,12 @@ def apply_arcana_fields(body: dict, arcana_id: str) -> dict:
     the body half of the three-part retrieval invariant; pair it with
     :func:`arcana_chat_headers` (or set the ``inference-service`` header
     yourself) for the header half.
+
+    Emits a :class:`FutureWarning`: GWDG switches the ``arcana`` field off in the
+    second quarter of 2027 (see :doc:`/arcana_switch_off`).
     """
-    return {**body, "enable-tools": True, "arcana": {"id": arcana_id}}
+    warn_arcana_switch_off()
+    return with_arcana_fields(body, arcana_id)
 
 
 def arcana_chat_headers(api_key: str, *, extra: dict | None = None) -> dict:

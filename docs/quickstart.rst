@@ -48,6 +48,11 @@ It can be set via the ``SAIA_USERNAME`` environment variable, ``.env``, or
 ARCANA IDs
 ----------
 
+.. warning::
+
+   GWDG switches the ARCANA API off in the second quarter of 2027. See
+   :doc:`/arcana_switch_off`.
+
 ARCANA IDs are resolved from ``.env``, ``config.toml``, and environment
 variables via :func:`~saia_python.load_arcana_ids`.
 
@@ -126,7 +131,7 @@ OOP Interface
    future = client.voice.transcribe("audio.wav", wait=False)
    transcript = future.result()
 
-   # ARCANA (RAG)
+   # ARCANA (RAG) — switched off by GWDG in the second quarter of 2027
    from saia_python import load_arcana_ids
    arcana_ids = load_arcana_ids()
 

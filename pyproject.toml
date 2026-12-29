@@ -117,6 +117,10 @@ ignore = ["E501"]  # line length is managed by the formatter; long strings/URLs 
 [tool.ruff.lint.per-file-ignores]
 "tests/test_openai_compat.py" = ["E402"]  # import deliberately follows pytest.importorskip
 
+[tool.pytest.ini_options]
+# The ARCANA tests build the service many times; the warning has its own test file.
+filterwarnings = ["ignore:GWDG switches off the ARCANA API:FutureWarning"]
+
 [tool.mypy]
 python_version = "3.10"
 files = ["saia_python"]

@@ -21,7 +21,7 @@ from ._http import (
     resolve_retry,
 )
 from ._streaming import SSEStream
-from ._util import progress_iter
+from ._util import progress_iter, warn_arcana_switch_off
 from .exceptions import APIError, raise_for_status
 
 _ARCANA_PATH = "/arcanas/api/v1"
@@ -62,6 +62,11 @@ def _json_or_none(resp) -> dict | None:
 class ArcanaService:
     """Access the ARCANA/RAG endpoints.
 
+    .. warning::
+
+       GWDG switches this API off in the second quarter of 2027. Creating the
+       service emits a :class:`FutureWarning`; see :doc:`/arcana_switch_off`.
+
     The ARCANA API uses a different auth scheme (plain key, no ``Bearer`` prefix)
     and a different URL path. This is handled automatically.
 
@@ -87,6 +92,7 @@ class ArcanaService:
         timeout: float | tuple[float, float] | None = DEFAULT_TIMEOUT,
         retry: RetryPolicy | bool | None = None,
     ):
+        warn_arcana_switch_off()
         self._session = session
         self._base_url = base_url
         self._arcana_base = f"{self._base_url}{_ARCANA_PATH}"

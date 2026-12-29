@@ -2,7 +2,37 @@
 
 from __future__ import annotations
 
+import sys
+import warnings
 from collections.abc import Iterable, Iterator
+
+#: Text of the warning every ARCANA entry point emits. Its beginning is
+#: documented as the filter to silence it, so keep that part stable.
+ARCANA_SWITCH_OFF = (
+    "GWDG switches off the ARCANA API in the second quarter of 2027: every route "
+    "under /arcanas/api/v1 and the 'arcana' field in /chat/completions. The "
+    "successor is GWDG's saia-rag service; collections are not migrated "
+    "automatically. See "
+    "https://docs.ai.gwdg.de/en/user/ai-services/arcana/migration-guide/"
+)
+
+
+def warn_arcana_switch_off() -> None:
+    """Emit the ARCANA switch-off :class:`FutureWarning` at the caller's line.
+
+    The warning is attributed to the first frame outside this package. Python's
+    default filter then shows it once per calling line, however deep inside the
+    package it is raised.
+    """
+    package = __name__.partition(".")[0]
+    level = 1
+    frame = sys._getframe()
+    while frame.f_back is not None and (
+        frame.f_globals.get("__name__", "").partition(".")[0] == package
+    ):
+        frame = frame.f_back
+        level += 1
+    warnings.warn(ARCANA_SWITCH_OFF, FutureWarning, stacklevel=level)
 
 
 def progress_iter(

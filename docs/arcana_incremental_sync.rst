@@ -5,6 +5,11 @@ Re-uploading and re-indexing an entire knowledge base on every run is slow.
 This guide shows how to push **only the files that changed** and re-embed only
 those — the pattern a production ingestion pipeline uses against ARCANA.
 
+.. warning::
+
+   GWDG switches the ARCANA API off in the second quarter of 2027. See
+   :doc:`/arcana_switch_off`.
+
 
 The idea
 -----------------------------------------------------------------------
