@@ -57,7 +57,7 @@ Chosen: **(c)**. A new `saia_python/aio.py` (`AsyncSAIAClient` +
 `httpx.AsyncClient`, behind a new `[async]` extra.
 
 - **The retry brains are shared, not duplicated.** `RetryPolicy`, `_plan`,
-  `_jitter`, `resolve_retry` ([ADR-0006](0006-transport-policy-rate-limit-handling.md))
+  `_with_jitter`, `resolve_retry` ([ADR-0006](0006-transport-policy-rate-limit-handling.md))
   and `parse_rate_limits` ([ADR-0002](0002-rate-limit-metadata-on-responses.md))
   are imported verbatim; only the socket-touching loop (`aexecute`,
   `apost_chat_completion`, `AsyncSSEStream`) is re-implemented with

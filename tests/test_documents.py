@@ -91,6 +91,21 @@ def test_save_images_writes_bytes(tmp_path):
     assert written[0].read_bytes() == IMG_BYTES
 
 
+def test_save_images_stays_inside_the_directory(tmp_path):
+    names = ["../up.png", str(tmp_path / "abs.png"), "a/b.png", "..\\win.png", ".."]
+    res = ConversionResult(
+        filename="doc.pdf",
+        response_type="markdown",
+        content="x",
+        images=[ConversionImage(name, str(i).encode()) for i, name in enumerate(names)],
+    )
+    out = tmp_path / "imgs"
+    written = res.save_images(out)
+    assert [p.name for p in written] == [f"image-{i}.png" for i in range(1, 6)]
+    assert [p.read_bytes() for p in written] == [b"0", b"1", b"2", b"3", b"4"]
+    assert [p.name for p in tmp_path.iterdir()] == ["imgs"]  # nothing outside
+
+
 def test_save_all_writes_content_and_images(tmp_path):
     res = ConversionResult(
         filename="report.pdf",

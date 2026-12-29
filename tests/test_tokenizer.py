@@ -12,6 +12,7 @@ offline gate by default.
 from __future__ import annotations
 
 import os
+from types import SimpleNamespace
 
 import pytest
 
@@ -216,6 +217,23 @@ def test_download_gated_raises_expressive_error(tmp_path, monkeypatch):
     assert excinfo.value.__cause__ is not None  # original error preserved
     # No completion marker is written on failure.
     assert not (tmp_path / "google/medgemma-27b-it" / tk._COMPLETE_MARKER).exists()
+
+
+def test_failed_forced_download_is_not_treated_as_complete(tmp_path, monkeypatch):
+    # The files may be half replaced, so the marker of the earlier download
+    # must not vouch for them.
+    class _Hub:
+        def snapshot_download(self, **kwargs):
+            raise OSError("connection lost")
+
+    model = "openai-gpt-oss-120b"
+    marker = tmp_path / tk.resolve_repo(model) / tk._COMPLETE_MARKER
+    marker.parent.mkdir(parents=True)
+    marker.write_text("ok", encoding="utf-8")
+    monkeypatch.setattr(tk, "_require", lambda name: _Hub())
+    with pytest.raises(OSError, match="connection lost"):
+        tk.download_tokenizer(model, cache_dir=tmp_path, force=True, token="t")
+    assert not marker.exists()
 
 
 def test_download_non_gated_error_propagates(tmp_path, monkeypatch):
@@ -478,6 +496,57 @@ def test_download_all_tolerates_per_model_failure(tmp_path, monkeypatch):
     assert result["bad"] is None  # failure recorded, batch not aborted
 
 
+def test_download_all_verbose_survives_an_error_without_a_message(
+    tmp_path, monkeypatch, capsys
+):
+    def fake_download(model, **kwargs):
+        if model == "bad":
+            raise TimeoutError  # str() is ""
+        return tmp_path / model
+
+    monkeypatch.setattr(tk, "download_tokenizer", fake_download)
+    result = tk.download_all_tokenizers(models=["bad", "ok"], verbose=True)
+    assert result == {"bad": None, "ok": tmp_path / "ok"}
+    assert "FAILED: TimeoutError\n" in capsys.readouterr().out
+
+
+def test_download_all_raises_when_the_extra_is_missing(tmp_path, monkeypatch):
+    def missing(name):
+        raise ImportError("pip install saia-python[tokenizer]")
+
+    monkeypatch.setattr(tk, "_require", missing)
+    with pytest.raises(ImportError, match="tokenizer"):
+        tk.download_all_tokenizers(
+            models=["openai-gpt-oss-120b"], cache_dir=tmp_path, token="t"
+        )
+
+
+def test_looks_gated_reads_the_status_not_any_number():
+    class HfHubHTTPError(Exception):
+        def __init__(self, status):
+            super().__init__("Client error for url https://huggingface.co/x")
+            self.response = SimpleNamespace(status_code=status)
+
+    class GatedRepoError(Exception):
+        pass
+
+    for exc in (
+        HfHubHTTPError(401),
+        HfHubHTTPError(403),
+        GatedRepoError(),
+        RuntimeError("401 Client Error: Unauthorized for url"),
+        RuntimeError("Access to this gated repo is restricted"),
+    ):
+        assert tk._looks_gated(exc), exc
+    for exc in (
+        HfHubHTTPError(404),
+        OSError("No space left on device: '/data/403/tokenizer.json'"),
+        RuntimeError("500 Server Error (Request ID: Root=1-401f)"),
+        RuntimeError("shards could not be aggregated"),
+    ):
+        assert not tk._looks_gated(exc), exc
+
+
 def test_describe_download_error_flags_gated_with_url():
     # Detect by exception class name (as huggingface_hub's GatedRepoError does)...
     class GatedRepoError(Exception):
@@ -661,6 +730,20 @@ def test_token_distribution_counts_images_via_estimator(tmp_path, monkeypatch):
     img = next(f for f in dist.files if f.kind == "image")
     assert img.num_tokens == 42 and img.path == "sub/pic.png"
     assert dist.total_tokens == 5 + 12 + 3 + 42
+
+
+def test_token_distribution_leaves_uncounted_images_out(tmp_path, monkeypatch):
+    # A 0 for an image nobody could measure would drag every statistic down.
+    (tmp_path / "a.txt").write_text("one two three", encoding="utf-8")
+    (tmp_path / "pic.png").write_bytes(b"not a real image")
+    monkeypatch.setattr(tk, "_estimate_image_tokens", lambda path, patch: None)
+    dist = tk.token_distribution(tmp_path, tokenizer=FakeTokenizer())
+    assert dist.stats()["files"] == 1
+    assert dist.stats()["min"] > 0
+    assert set(dist.by_extension()) == {".txt"}
+    assert dist.by_kind() == {"text": 1, "skipped": 1}
+    (pic,) = [f for f in dist.files if f.kind == "skipped"]
+    assert "uncounted" in pic.note
 
 
 def test_token_distribution_max_bytes_skips_large_text(tmp_path):

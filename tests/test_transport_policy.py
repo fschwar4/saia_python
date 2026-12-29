@@ -116,6 +116,10 @@ class TestPlan:
         assert _plan(RateLimitInfo(), p, 1) == 31
         assert _plan(RateLimitInfo(), p, 2) is None
 
+    def test_fallback_beyond_cap_gives_up(self):
+        p = RetryPolicy(max_waiting_time=5, fallback_wait=31)
+        assert _plan(RateLimitInfo(), p, 0) is None
+
 
 class TestPlanCurrentScheme:
     """The headers SAIA sends since 2026-11: Retry-After plus a reset per window."""
@@ -248,6 +252,13 @@ class TestExecute:
         execute(sess, "post", "u", policy=pol, idempotent=True, sleep=sleep)
         assert len(sleep.waits) == 1
         assert 6.0 <= sleep.waits[0] <= 8.0  # reset+1 plus [0,2] jitter
+
+    def test_jitter_does_not_exceed_max_waiting_time(self):
+        pol = RetryPolicy(max_waiting_time=9, jitter=(2.0, 2.0))
+        sess = _session([_resp(429, {"retry-after": "8"}), _resp(200)])
+        sleep = _Recorder()
+        execute(sess, "post", "u", policy=pol, idempotent=True, sleep=sleep)
+        assert sleep.waits == [9.0]
 
     def test_recorded_429_waits_retry_after_then_succeeds(self):
         sess = _session([_resp(429, CURRENT_429), _resp(200, CURRENT_OK)])

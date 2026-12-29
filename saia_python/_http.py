@@ -49,8 +49,8 @@ class RetryPolicy:
         max_retries: Maximum retries that follow a server hint
             (``Retry-After`` or a window's reset).
         max_waiting_time: The longest a single wait may block, in seconds
-            (default 60). A hint further out than this fails fast (raises)
-            rather than blocking; settable per client.
+            (default 60), jitter included. A hint or ``fallback_wait`` beyond
+            this fails fast (raises) rather than blocking; settable per client.
         fallback_wait: Seconds to wait when the server sends no usable hint.
         fallback_max_retries: How many times the blind fallback is tried.
         jitter: ``(low, high)`` seconds added to each wait to avoid a
@@ -93,9 +93,11 @@ def resolve_retry(
     return default if override is None else coerce_retry(override)
 
 
-def _jitter(policy: RetryPolicy) -> float:
+def _with_jitter(wait: float, policy: RetryPolicy) -> float:
+    """``wait`` plus the policy's jitter, up to ``policy.max_waiting_time``."""
     low, high = policy.jitter
-    return random.uniform(low, high) if high > low else low
+    jitter = random.uniform(low, high) if high > low else low
+    return min(wait + jitter, policy.max_waiting_time)
 
 
 #: Windows longer than a minute. The earlier header scheme timed only the
@@ -138,16 +140,15 @@ def _server_wait(info: RateLimitInfo) -> float | None:
 def _plan(info: RateLimitInfo, policy: RetryPolicy, attempt: int) -> float | None:
     """Seconds to wait before the next attempt, or ``None`` to give up (→ raise).
 
-    Waits as long as the headers say (:func:`_server_wait`) but gives up when
-    that is longer than ``policy.max_waiting_time`` or the retries are spent —
-    we will not block for ~an hour inside a call. Without any hint it falls
-    back to a bounded blind wait.
+    Waits as long as the headers say (:func:`_server_wait`), or a blind
+    ``policy.fallback_wait`` without any hint, but gives up when that is longer
+    than ``policy.max_waiting_time`` or the retries are spent — we will not
+    block for ~an hour inside a call.
     """
-    wait = _server_wait(info)
+    wait, max_retries = _server_wait(info), policy.max_retries
     if wait is None:
-        # No usable hint → conservative, bounded blind fallback.
-        return None if attempt >= policy.fallback_max_retries else policy.fallback_wait
-    if wait > policy.max_waiting_time or attempt >= policy.max_retries:
+        wait, max_retries = policy.fallback_wait, policy.fallback_max_retries
+    if wait > policy.max_waiting_time or attempt >= max_retries:
         return None
     return wait
 
@@ -193,7 +194,7 @@ def execute(
             return resp
         resp.close()
         attempt += 1
-        wait += _jitter(policy)
+        wait = _with_jitter(wait, policy)
         log.info("SAIA rate limit (429) — waiting %.1fs before retry %d", wait, attempt)
         sleep(wait)
 

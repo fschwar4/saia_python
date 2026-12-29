@@ -5,7 +5,7 @@ from __future__ import annotations
 import base64
 import json
 from dataclasses import dataclass, field
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from typing import TYPE_CHECKING
 
 from ._http import RetryPolicy, coerce_retry, execute, resolve_retry
@@ -86,7 +86,9 @@ class ConversionResult:
         """Write every extracted image into ``directory``.
 
         Each :class:`ConversionImage` is written under its ``filename``;
-        decoding already happened at parse time.
+        decoding already happened at parse time. The names come from the
+        server, so one that is no plain file name (it holds a path, or is
+        empty) is replaced by ``image-<n>.png``.
 
         Args:
             directory: Target directory (created if missing).
@@ -98,7 +100,11 @@ class ConversionResult:
         directory.mkdir(parents=True, exist_ok=True)
         written: list[Path] = []
         for i, img in enumerate(self.images, start=1):
-            out_path = directory / (img.filename or f"image-{i}.png")
+            name = img.filename or ""
+            # PureWindowsPath splits at both / and \, whatever the platform.
+            if name in ("", ".", "..") or PureWindowsPath(name).name != name:
+                name = f"image-{i}.png"
+            out_path = directory / name
             out_path.write_bytes(img.data)
             written.append(out_path)
         return written

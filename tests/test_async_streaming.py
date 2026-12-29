@@ -59,6 +59,33 @@ def test_raw_aiter_lines_are_verbatim():
     assert client.closed == 1
 
 
+@pytest.mark.parametrize("size", [1, 7, 1000])
+@pytest.mark.parametrize("end", ["\n", "\r\n", "\r"])
+def test_lines_are_split_as_sse_defines(end, size):
+    # Chunks may cut a character or a "\r\n" in two, and a raw U+2028 inside a
+    # JSON string ends no line.
+    httpx = pytest.importorskip("httpx")
+    payload = json.dumps({"text": "Grüße 😊\u2028Ende"}, ensure_ascii=False)
+    lines = [f"data: {payload}", "", "data: [DONE]"]
+    body = "".join(line + end for line in lines).encode()
+
+    async def _body():
+        for i in range(0, len(body), size):
+            yield body[i : i + size]
+
+    async def _run():
+        transport = httpx.MockTransport(lambda r: httpx.Response(200, content=_body()))
+        async with httpx.AsyncClient(transport=transport) as client:
+            stream = await AsyncSSEStream.open(client, "https://x/", json={})
+            chunks = [chunk async for chunk in stream]
+            stream = await AsyncSSEStream.open(client, "https://x/", json={})
+            return chunks, [line async for line in stream.aiter_lines()]
+
+    chunks, raw = asyncio.run(_run())
+    assert chunks == [json.loads(payload)]
+    assert raw == lines
+
+
 def test_status_code_and_aread_expose_error_body():
     client = FakeAsyncClient(
         stream_responses=[FakeAsyncResponse(500, headers={}, body=b"upstream boom")]

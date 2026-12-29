@@ -120,8 +120,9 @@ def _extract_detail(resp: Any) -> str:
     except (_json.JSONDecodeError, ValueError):
         return resp.text
     if isinstance(body, dict):
-        if "detail" in body:
-            return body["detail"]
+        # FastAPI's own validation errors put a list under "detail".
+        if body.get("detail") is not None:
+            return str(body["detail"])
         error = body.get("error")
         if isinstance(error, dict):
             error = error.get("message")

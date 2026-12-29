@@ -30,6 +30,7 @@ _TEXT_SUFFIXES = {
     "",
     ".cfg",
     ".cff",
+    ".example",
     ".ini",
     ".ipynb",
     ".json",
@@ -99,3 +100,8 @@ def test_notebooks_use_the_generic_kernel_name():
         if spec and spec.get("display_name") != "Python 3":
             odd.append(f"{path.relative_to(ROOT)}: {spec.get('display_name')!r}")
     assert not odd, "notebooks with a local kernel name:\n" + "\n".join(odd)
+
+
+def test_example_files_are_scanned():
+    scanned = {path.name for path, _ in _text_files()}
+    assert {".env.example", "config.toml.example"} <= scanned

@@ -178,3 +178,33 @@ def test_apost_stream_returns_async_sse_stream():
     # The stream request carried stream=True + the SSE Accept header.
     assert client.stream_calls[0]["json"]["stream"] is True
     assert client.stream_calls[0]["headers"]["Accept"] == "text/event-stream"
+
+
+def test_jitter_does_not_exceed_max_waiting_time():
+    policy = RetryPolicy(max_waiting_time=9, jitter=(2.0, 2.0))
+    client = FakeAsyncClient(
+        responses=[
+            FakeAsyncResponse(429, headers={"retry-after": "8"}),
+            FakeAsyncResponse(200),
+        ],
+        stream_responses=[
+            FakeAsyncResponse(429, headers={"retry-after": "8"}),
+            FakeAsyncResponse(200),
+        ],
+    )
+    sleep = RecordingSleep()
+
+    async def _run():
+        await aexecute(client, "post", "u", policy=policy, idempotent=True, sleep=sleep)
+        await AsyncSSEStream.open(client, "u", json={}, policy=policy, sleep=sleep)
+
+    asyncio.run(_run())
+    assert sleep.waits == [9.0, 9.0]
+
+
+def test_the_fake_response_parses_its_body_anew_each_time():
+    """As a real one does; else a key the transport adds stays in the fixture."""
+    fixture = {"choices": [{"text": "a"}]}
+    resp = FakeAsyncResponse(200, json_body=fixture)
+    resp.json()["choices"][0]["text"] = "changed"
+    assert resp.json() == fixture == {"choices": [{"text": "a"}]}

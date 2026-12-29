@@ -10,6 +10,7 @@ client, so a duck-typed fake is enough. Tests drive the coroutines with
 
 from __future__ import annotations
 
+import copy
 import json as _json
 from typing import Any
 
@@ -57,11 +58,11 @@ class FakeAsyncResponse:
             raise RuntimeError("ResponseNotRead: attempted .json() before aread()")
         if self._json is None:
             raise _json.JSONDecodeError("no json body", self._text or "", 0)
-        return self._json
+        return copy.deepcopy(self._json)  # a fresh object, as from a real parse
 
-    async def aiter_lines(self):
+    async def aiter_bytes(self):
         for line in self._lines:
-            yield line
+            yield f"{line}\n".encode()
 
     async def aread(self) -> bytes:
         self._read = True

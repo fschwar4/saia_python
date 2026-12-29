@@ -733,3 +733,32 @@ class TestRecreate:
         with pytest.raises(APIError, match="was DELETED but could not be recreated"):
             svc.recreate("owner/kb-uuid")
         svc.delete.assert_called_once()  # the dangerous half already happened
+
+
+@pytest.mark.parametrize("overwrite", [False, True])
+def test_upload_resends_the_whole_file_when_a_429_is_retried(tmp_path, overwrite):
+    """``retry_mutations=True`` replays the request, so the body must be whole."""
+    bodies = []
+
+    class _Adapter(requests.adapters.BaseAdapter):
+        def send(self, request, **kwargs):
+            bodies.append(request.body)
+            resp = requests.Response()
+            resp.status_code = 429 if len(bodies) == 1 else 200
+            resp.headers["Retry-After"] = "0"
+            resp._content = b""
+            resp.request, resp.url = request, request.url
+            return resp
+
+        def close(self):
+            pass
+
+    path = tmp_path / "a.md"
+    path.write_text("the content")
+    session = requests.Session()
+    session.mount("https://", _Adapter())
+    policy = RetryPolicy(jitter=(0.0, 0.0), retry_mutations=True)
+    svc = ArcanaService(session, "https://example.com/v1", "k", retry=policy)
+    svc.upload("kb", path, overwrite=overwrite)
+    assert len(bodies) == 2
+    assert all(b"the content" in body for body in bodies)

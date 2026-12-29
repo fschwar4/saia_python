@@ -3,7 +3,7 @@
 Mirrors :func:`~saia_python._http.execute` and
 :func:`~saia_python._http.post_generation` over ``httpx.AsyncClient``,
 **reusing the pure retry brains** (:class:`~saia_python._http.RetryPolicy`,
-``_plan``, ``_jitter``) and :func:`~saia_python.rate_limits.parse_rate_limits`
+``_plan``, ``_with_jitter``) and :func:`~saia_python.rate_limits.parse_rate_limits`
 unchanged — so the sync and async paths can never drift on rate-limit handling.
 Only the socket-touching parts (``await client.request(...)`` /
 ``await resp.aclose()`` / ``await asyncio.sleep(...)``) are re-implemented.
@@ -22,7 +22,7 @@ import logging
 from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING, Any
 
-from ._http import RetryPolicy, _jitter, _plan
+from ._http import RetryPolicy, _plan, _with_jitter
 from .exceptions import raise_for_status
 from .rate_limits import parse_rate_limits
 
@@ -72,7 +72,7 @@ async def aexecute(
             return resp
         await resp.aclose()
         attempt += 1
-        wait += _jitter(policy)
+        wait = _with_jitter(wait, policy)
         log.info("SAIA rate limit (429) — waiting %.1fs before retry %d", wait, attempt)
         await sleep(wait)
 

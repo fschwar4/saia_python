@@ -394,10 +394,22 @@ class GatedRepoAccessError(RuntimeError):
     """
 
 
+_GATED_TEXT = re.compile(r"\bgated\b|\b40[13] Client Error\b", re.IGNORECASE)
+
+
 def _looks_gated(exc: Exception) -> bool:
-    """Heuristic: does ``exc`` look like a gated / unauthorized Hub error?"""
-    blob = f"{type(exc).__name__} {exc}".lower()
-    return "gated" in blob or "401" in blob or "403" in blob
+    """Heuristic: does ``exc`` look like a gated / unauthorized Hub error?
+
+    Goes by the exception's name (``GatedRepoError``), the HTTP status of its
+    response and the Hub's wording. A bare 401 or 403 somewhere in the message
+    says nothing: it may be part of a path or a request id.
+    """
+    status = getattr(getattr(exc, "response", None), "status_code", None)
+    return (
+        "gated" in type(exc).__name__.lower()
+        or status in (401, 403)
+        or _GATED_TEXT.search(str(exc)) is not None
+    )
 
 
 def _gated_repo_message(model: str, repo: str) -> str:
@@ -489,6 +501,9 @@ def download_tokenizer(
         token = load_hf_token()
     hub = _require("huggingface_hub")
     target.mkdir(parents=True, exist_ok=True)
+    # With force=True an earlier marker may exist; it must not vouch for files
+    # that this download replaces only in part.
+    (target / _COMPLETE_MARKER).unlink(missing_ok=True)
     try:
         hub.snapshot_download(
             repo_id=repo,
@@ -536,6 +551,10 @@ def download_all_tokenizers(
 
     Returns:
         A mapping of input model id → local directory (or ``None`` on failure).
+
+    Raises:
+        ImportError: If the ``[tokenizer]`` extra is not installed; no model
+            could be downloaded then.
     """
     from ._util import progress_iter
 
@@ -553,6 +572,8 @@ def download_all_tokenizers(
             results[model] = path
             if verbose:
                 print(f"  {model:<40} -> {path}")
+        except ImportError:
+            raise  # the missing extra, not a problem of this model
         except Exception as exc:  # noqa: BLE001 - report and continue
             results[model] = None
             if verbose:
@@ -572,7 +593,8 @@ def _describe_download_error(model: str, exc: Exception) -> str:
             f"{name}: gated repository — accept the licence at {where} "
             "(signed in as your HF_TOKEN account), then retry"
         )
-    return f"{name}: {str(exc).splitlines()[0][:200]}"
+    reason = next((line for line in str(exc).splitlines() if line.strip()), "")
+    return f"{name}: {reason[:200]}" if reason else name
 
 
 # ---------------------------------------------------------------------------
@@ -1215,8 +1237,8 @@ class FileTokenCount:
         path: Path relative to the scanned root (POSIX separators).
         kind: ``"text"``, ``"image"``, or ``"skipped"``.
         num_tokens: Token count — text tokens for text files, an *estimate* for
-            images (see :func:`_estimate_image_tokens`), ``0`` when skipped or
-            uncounted.
+            images (see :func:`_estimate_image_tokens`), ``0`` when skipped. An
+            image that cannot be estimated is skipped too.
         num_words: Whitespace word count (``0`` for images / skipped).
         size_bytes: File size on disk.
         note: Why a file was skipped or how its count was derived (e.g.
@@ -1381,7 +1403,8 @@ def token_distribution(
         text_extensions: Lower-case suffixes treated as UTF-8 text.
         image_extensions: Lower-case suffixes treated as images.
         count_images: Estimate image token costs (default ``True``). When
-            ``False``, images are recorded as skipped.
+            ``False``, or when an image cannot be estimated (Pillow is missing
+            or the file is unreadable), images are recorded as skipped.
         image_patch_size: Patch size for the image estimate (see
             :func:`_estimate_image_tokens`).
         max_bytes: Skip text files larger than this many bytes (``None`` = no
@@ -1459,7 +1482,7 @@ def token_distribution(
                     why = "install Pillow to estimate" if not _pillow else "unreadable"
                     rows.append(
                         FileTokenCount(
-                            rel, "image", 0, 0, size, f"image (uncounted: {why})"
+                            rel, "skipped", 0, 0, size, f"image (uncounted: {why})"
                         )
                     )
                 else:

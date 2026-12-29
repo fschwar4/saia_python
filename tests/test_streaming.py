@@ -1,9 +1,11 @@
 """Tests for saia_python._streaming — SSE line parsing."""
 
+import io
 import json
 from unittest.mock import MagicMock
 
 import pytest
+import requests
 
 from saia_python._streaming import SSEStream, iter_sse
 from saia_python.exceptions import AuthenticationError
@@ -54,6 +56,21 @@ class TestIterSse:
         )
         chunks = list(iter_sse(resp))
         assert len(chunks) == 2
+
+    @pytest.mark.parametrize(
+        "content_type", ["text/event-stream", "text/event-stream; charset=utf-8"]
+    )
+    def test_decodes_utf8_whatever_the_content_type_says(self, content_type):
+        # requests assumes Latin-1 for text/* without a charset; SSE is UTF-8.
+        # A raw U+2028 is legal inside a JSON string and ends no line.
+        text = "Grüße 😊\u2028Ende"
+        payload = json.dumps({"text": text}, ensure_ascii=False)
+        resp = requests.Response()
+        resp.status_code = 200
+        resp.headers["Content-Type"] = content_type
+        resp.encoding = requests.utils.get_encoding_from_headers(resp.headers)
+        resp.raw = io.BytesIO(f"data: {payload}\r\n\r\ndata: [DONE]\r\n".encode())
+        assert list(iter_sse(resp)) == [{"text": text}]
 
     def test_no_space_after_data_colon(self):
         resp = _make_response(

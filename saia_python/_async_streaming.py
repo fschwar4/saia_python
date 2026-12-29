@@ -21,7 +21,7 @@ from collections.abc import AsyncIterator
 from typing import TYPE_CHECKING, Any
 
 from ._async_http import AsyncSleep
-from ._http import RetryPolicy, _jitter, _plan
+from ._http import RetryPolicy, _plan, _with_jitter
 from .exceptions import raise_for_status
 from .rate_limits import parse_rate_limits
 
@@ -29,6 +29,24 @@ if TYPE_CHECKING:
     import httpx
 
 log = logging.getLogger(__name__)
+
+
+async def _aiter_sse_lines(response: httpx.Response) -> AsyncIterator[str]:
+    """Yield the lines of an SSE body, decoded as UTF-8.
+
+    As in the sync :func:`~saia_python._streaming.iter_sse`, the raw bytes are
+    split: ``response.aiter_lines()`` splits the decoded text, also at characters
+    such as U+2028, which end no SSE line and may stand in the JSON.
+    """
+    pending = b""
+    async for chunk in response.aiter_bytes():
+        lines = (pending + chunk).splitlines(keepends=True)
+        # The last line may go on in the next chunk, as may its "\r\n".
+        pending = lines.pop() if lines and not lines[-1].endswith(b"\n") else b""
+        for line in lines:
+            yield line.rstrip(b"\r\n").decode("utf-8", "replace")
+    if pending:
+        yield pending.rstrip(b"\r\n").decode("utf-8", "replace")
 
 
 class AsyncSSEStream:
@@ -95,7 +113,7 @@ class AsyncSSEStream:
                 return cls(cm, response)
             await cm.__aexit__(None, None, None)
             attempt += 1
-            wait += _jitter(policy)
+            wait = _with_jitter(wait, policy)
             log.info(
                 "SAIA rate limit (429) — waiting %.1fs before retry %d", wait, attempt
             )
@@ -110,8 +128,8 @@ class AsyncSSEStream:
         consumer stops, whether it finished, broke early, or was cancelled.
         """
         try:
-            async for raw in self._response.aiter_lines():
-                yield raw if isinstance(raw, str) else raw.decode("utf-8")
+            async for line in _aiter_sse_lines(self._response):
+                yield line
         finally:
             await self.aclose()
 
@@ -126,8 +144,7 @@ class AsyncSSEStream:
             await self._response.aread()
             raise_for_status(self._response)
         try:
-            async for raw in self._response.aiter_lines():
-                line = raw if isinstance(raw, str) else raw.decode("utf-8")
+            async for line in _aiter_sse_lines(self._response):
                 if not line or not line.startswith("data:"):
                     continue
                 payload = line[len("data:") :].strip()

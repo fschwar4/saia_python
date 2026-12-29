@@ -59,7 +59,11 @@ in only via the optional `[async]` extra.
   RAG adapters. Treat its public shape as an API contract: add, never change
   (derived data as read-only properties, new data as fields with a default
   at the end).
-- **`tokenizer.py`** — tiktoken-based token counting (`[test]`/`dev` pull tiktoken).
+- **`tokenizer.py`** — downloads and loads the Hugging Face tokenizers of the
+  open-weight models and counts tokens with their chat templates; `tiktoken` only
+  serves the external OpenAI models. The libraries are in the optional
+  `[tokenizer]` extra, imported lazily; `[test]`/`dev` do **not** pull them, so
+  the tests use fakes.
 - API key is auto-discovered from `SAIA_API_KEY` env → `.saia_api` → `.env`
   (all gitignored). **Never** hardcode or print a key.
 

@@ -61,6 +61,20 @@ class TestExtractDetail:
             raise_for_status(_json_resp(404, {"detail": "Not Found"}))
         assert str(exc_info.value) == "Not Found"
 
+    @pytest.mark.parametrize("detail", [{"reason": "quota"}, ["quota", 1], 7])
+    @pytest.mark.parametrize("status, error", [(429, RateLimitError), (422, APIError)])
+    def test_detail_that_is_no_string(self, status, error, detail):
+        # FastAPI answers 422 with a list of dicts under "detail".
+        with pytest.raises(error) as exc_info:
+            raise_for_status(_json_resp(status, {"detail": detail}))
+        assert str(detail) in str(exc_info.value)
+
+    def test_empty_detail_falls_through_to_the_message(self):
+        body = {"detail": None, "message": "Try later"}
+        with pytest.raises(APIError) as exc_info:
+            raise_for_status(_json_resp(500, body))
+        assert str(exc_info.value) == "Try later"
+
     def test_openai_style_error_body(self):
         body = {"error": {"message": "Unknown model/service", "type": "not_found"}}
         with pytest.raises(APIError) as exc_info:

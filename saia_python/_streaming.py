@@ -27,10 +27,11 @@ def iter_sse(response: requests.Response) -> Generator[dict, None, None]:
     """
     raise_for_status(response)
     try:
-        for raw in response.iter_lines(decode_unicode=True):
-            # decode_unicode=True yields str at runtime, but the requests type
-            # stub still types iter_lines as bytes — normalize for both.
-            line = raw.decode("utf-8") if isinstance(raw, bytes) else raw
+        # Split the raw bytes and decode here. SSE is always UTF-8, but requests
+        # would assume Latin-1 without a charset in the Content-Type, and would
+        # split decoded text at characters such as U+2028 that end no SSE line.
+        for raw in response.iter_lines():
+            line = raw.decode("utf-8", "replace") if isinstance(raw, bytes) else raw
             if not line or not line.startswith("data:"):
                 continue
             payload = line[len("data:") :].strip()

@@ -667,23 +667,25 @@ class ArcanaService:
         name = extract_arcana_name(name)
         file_path = Path(file_path)
         base = f"{self._arcana_base}/arcana/{_path_segment(name)}/files"
-        with open(file_path, "rb") as f:
-            if overwrite:
-                resp = self._request(
-                    "put",
-                    f"{base}/{_path_segment(file_path.name)}",
-                    headers=self._headers(),
-                    files={"file": (file_path.name, f)},
-                    idempotent=False,
-                )
-            else:
-                resp = self._request(
-                    "post",
-                    f"{base}/",
-                    headers=self._headers(),
-                    files={"file": (file_path.name, f)},
-                    idempotent=False,
-                )
+        # Bytes, not an open file: a 429 retry (retry_mutations=True) sends the
+        # same payload again, and a file would then be at its end.
+        files = {"file": (file_path.name, file_path.read_bytes())}
+        if overwrite:
+            resp = self._request(
+                "put",
+                f"{base}/{_path_segment(file_path.name)}",
+                headers=self._headers(),
+                files=files,
+                idempotent=False,
+            )
+        else:
+            resp = self._request(
+                "post",
+                f"{base}/",
+                headers=self._headers(),
+                files=files,
+                idempotent=False,
+            )
         raise_for_status(resp)
         return _json_or_none(resp)
 
