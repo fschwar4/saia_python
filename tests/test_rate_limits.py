@@ -134,8 +134,12 @@ class TestRateLimitInfoStr:
 
     def test_str_shows_each_window_reset_and_retry_after(self):
         output = str(parse_rate_limits(CURRENT_429))
-        assert "10s" in output and "resets in 19s" in output
-        assert "resets in 1h 44m" in output  # the hour window, 6269 s
+        # The hour's reset exceeds an hour: the windows slide, so it is the
+        # time until the full quota is back, not until the next hour starts.
+        rows = {line.split()[0]: line for line in output.splitlines()[1:]}
+        assert rows["10s"].endswith("full quota back in 19s")
+        assert rows["hour"].endswith("full quota back in 1h 44m")  # 6269 s
+        assert rows["day"].endswith("full quota back in 7h 44m")  # 27869 s
         assert "Retry after 9s" in output
 
     def test_str_without_data(self):

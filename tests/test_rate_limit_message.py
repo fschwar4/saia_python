@@ -45,6 +45,6 @@ def test_message_for_the_current_scheme_uses_retry_after():
 def test_message_names_the_exhausted_window_reset_without_retry_after():
     headers = {k: v for k, v in CURRENT_429.items() if k != "retry-after"}
     msg = format_rate_limit_error(parse_rate_limits(headers))
-    assert "The 10s window resets in ~19s." in msg
+    assert "The full 10s quota is back in ~19s." in msg
     # The hour window still has requests left, so its reset is not mentioned.
-    assert "hour window" not in msg
+    assert "hour quota" not in msg

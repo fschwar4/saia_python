@@ -8,8 +8,13 @@ fills :class:`RateLimitInfo`:
 
       x-ratelimit-{limit,remaining,reset}-requests-{10s,hour,day}
 
-  The windows appear to slide. A window's reset is when its count is back to
-  the full limit, which can be up to twice the window length away;
+  A window's reset is when its **full** quota is back, not when the next
+  window starts. The 10-second and hour windows are aligned to the clock and
+  slide: a request counts until its window ends and then fades out over the
+  next one, so their reset is the end of the *next* window, up to twice the
+  window length away (20 s, 2 h). At 11:12 the hour's reset is 13:00. The
+  day's reset is the coming midnight in German time. (Seen 2026-12-29; the
+  fading was measured on the 10-second window, the hour's reset fits it.)
   ``Retry-After`` says when the next request is admitted, which is usually
   sooner.
 * **Earlier scheme** (Kong): limit and remaining count per window, and a single
@@ -42,6 +47,10 @@ class RateLimitInfo:
     ``remaining_<window>`` and ``reset_<window>`` (seconds), e.g.
     ``remaining_10s``. A field is ``None`` when the server did not send it, so
     which ones are filled depends on the header scheme (see the module docs).
+
+    ``reset_<window>`` counts down to the window's full quota. Because the
+    10-second and hour windows slide, that can be up to twice the window length
+    away, e.g. 1 h 47 min for the hour; part of the quota is back sooner.
 
     Attributes:
         reset_seconds: The single reset of the earlier scheme
@@ -92,7 +101,9 @@ class RateLimitInfo:
                     str(remaining) if remaining is not None else "?",
                     limit,
                     str(limit - remaining) if remaining is not None else "?",
-                    f"  resets in {_duration(reset)}" if reset is not None else "",
+                    f"  full quota back in {_duration(reset)}"
+                    if reset is not None
+                    else "",
                 )
             )
 
@@ -253,7 +264,7 @@ def _when_to_retry(info: RateLimitInfo) -> list[str]:
     for window in info.exhausted_windows():
         reset = getattr(info, f"reset_{window}")
         if reset is not None and reset > 0:
-            resets.append(f"The {window} window resets in ~{_duration(reset)}.")
+            resets.append(f"The full {window} quota is back in ~{_duration(reset)}.")
     if resets:
         return resets
     if info.reset_seconds is not None and info.reset_seconds > 0:
