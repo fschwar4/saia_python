@@ -57,7 +57,7 @@ from ._payloads import (
     build_response_body,
     with_arcana_fields,
 )
-from ._util import warn_arcana_switch_off
+from ._util import health_report, warn_arcana_switch_off
 from .auth import resolve_credentials
 from .exceptions import raise_for_status
 from .models import probe_model_id
@@ -512,6 +512,10 @@ class AsyncArcanaService:
 
     async def heartbeat(self) -> bool:
         """Return ``True`` if the ARCANA backend answers 204 (fast, no retry)."""
+        return await self._heartbeat_error() is None
+
+    async def _heartbeat_error(self) -> str | None:
+        """Say why the heartbeat failed, e.g. ``"HTTP 502"``; ``None`` if it is fine."""
         try:
             resp = await aexecute(
                 self._client,
@@ -522,9 +526,9 @@ class AsyncArcanaService:
                 headers=self._headers(),
                 timeout=10.0,
             )
-        except Exception:
-            return False
-        return resp.status_code == 204
+        except Exception as exc:
+            return f"{type(exc).__name__}: {exc}"
+        return None if resp.status_code == 204 else f"HTTP {resp.status_code}"
 
     async def user_info(self) -> dict:
         """Return the current user's profile + arcana statistics."""
@@ -751,27 +755,23 @@ class AsyncSAIAClient:
     async def health_check(self, *, verbose: bool = False) -> bool | dict:
         """Verify the client can reach + authenticate against the API.
 
-        Combines ``GET /models`` (auth + chat backend) with the ARCANA
-        heartbeat. Returns a bool, or a diagnostic dict with ``verbose=True``.
+        The async twin of :meth:`SAIAClient.health_check
+        <saia_python.SAIAClient.health_check>`: ``GET /models`` decides, and
+        ``verbose=True`` returns the same diagnostic dict, ARCANA included.
         """
-        details: dict = {
-            "base_url": self._base_url,
-            "models_ok": False,
-            "model_count": 0,
-            "arcana_ok": False,
-            "error": None,
-        }
+        model_count, error = 0, None
         try:
-            model_ids = await self.models.list_ids()
-            details["models_ok"] = True
-            details["model_count"] = len(model_ids)
+            model_count = len(await self.models.list_ids())
         except Exception as exc:
-            details["error"] = f"models: {exc}"
-        details["arcana_ok"] = await self.arcana_heartbeat()
-        if not details["arcana_ok"] and details["error"] is None:
-            details["error"] = "arcana heartbeat returned non-204"
-        details["ok"] = details["models_ok"] and details["arcana_ok"]
-        return details if verbose else bool(details["ok"])
+            error = f"models: {exc}"
+        if not verbose:
+            return error is None
+        return health_report(
+            self._base_url,
+            model_count=model_count,
+            error=error,
+            arcana_error=await self.arcana._heartbeat_error(),
+        )
 
     async def aclose(self) -> None:
         """Close the underlying ``httpx.AsyncClient`` (release the pool)."""

@@ -2,8 +2,8 @@
 
 The client is constructed with an explicit key (no credential discovery), then
 its real ``httpx.AsyncClient`` is swapped for a :class:`FakeAsyncClient` so the
-service wiring, ``get_rate_limits``, ``health_check``, and the async
-context-manager close are exercised without a network.
+service wiring, ``get_rate_limits`` and the async context-manager close are
+exercised without a network. ``health_check`` is in ``test_health_check.py``.
 """
 
 from __future__ import annotations
@@ -80,18 +80,3 @@ def test_get_rate_limits_raises_on_401():
     fake = FakeAsyncClient(responses=[FakeAsyncResponse(401, text="bad key")])
     with pytest.raises(AuthenticationError):
         asyncio.run(_client(fake).get_rate_limits(model="m"))
-
-
-def test_health_check_verbose_reports_both_legs():
-    fake = FakeAsyncClient(
-        responses=[
-            FakeAsyncResponse(
-                200, headers={}, json_body={"data": [{"id": "m1"}, {"id": "m2"}]}
-            ),
-            FakeAsyncResponse(204, headers={}),
-        ]
-    )
-    result = asyncio.run(_client(fake).health_check(verbose=True))
-    assert result["ok"] is True
-    assert result["model_count"] == 2
-    assert result["arcana_ok"] is True

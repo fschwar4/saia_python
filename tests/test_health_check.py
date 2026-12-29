@@ -1,84 +1,112 @@
-"""Tests for SAIAClient.health_check."""
+"""Tests for health_check, sync and async: /models decides, ARCANA is reported."""
 
-from unittest.mock import MagicMock, patch
+import asyncio
+import warnings
+from unittest.mock import MagicMock
+
+import pytest
+import requests
 
 from saia_python import SAIAClient
 
+ARCANA_OK = 204
 
-def _make_client() -> SAIAClient:
-    """Build a SAIAClient without going through auth / network."""
-    client = SAIAClient.__new__(SAIAClient)
-    client._api_key = "test-key"
-    client._base_url = "https://example.com/v1"
+
+def _response(status: int, body: object = None) -> requests.Response:
+    resp = requests.Response()
+    resp.status_code = status
+    resp.json = lambda: body  # type: ignore[method-assign]
+    return resp
+
+
+def _sync(models: int, arcana: int | Exception, *, verbose: bool):
+    """Run SAIAClient.health_check; return its result and the URLs it asked."""
+    urls = []
+
+    def get(url, **kwargs):
+        urls.append(url)
+        if url.endswith("/models"):
+            return _response(models, {"data": [{"id": "m1"}, {"id": "m2"}]})
+        if isinstance(arcana, Exception):
+            raise arcana
+        return _response(arcana)
+
+    client = SAIAClient(api_key="k", base_url="https://x/v1")
     client._session = MagicMock()
-    client._chat = None
-    client._voice = None
-    client._models = None
-    client._arcana = None
-    client._documents = None
-    client._openai = None
-    client._openai_async = None
-    return client
+    client._session.get.side_effect = get
+    return client.health_check(verbose=verbose), urls
 
 
-def test_health_check_returns_true_on_full_success():
-    client = _make_client()
-    with patch.object(client, "arcana_heartbeat", return_value=True):
-        client._models = MagicMock()
-        client._models.list_ids.return_value = ["m1", "m2", "m3"]
-        assert client.health_check() is True
+def _async(models: int, arcana: int | Exception, *, verbose: bool):
+    """The same for AsyncSAIAClient."""
+    httpx = pytest.importorskip("httpx")
+    from saia_python.aio import AsyncSAIAClient
+
+    urls = []
+
+    def answer(request):
+        urls.append(str(request.url))
+        if request.url.path.endswith("/models"):
+            return httpx.Response(models, json={"data": [{"id": "m1"}, {"id": "m2"}]})
+        if isinstance(arcana, Exception):
+            raise arcana
+        return httpx.Response(arcana)
+
+    async def run():
+        client = AsyncSAIAClient(api_key="k", base_url="https://x/v1")
+        await client._client.aclose()
+        client._client = httpx.AsyncClient(transport=httpx.MockTransport(answer))
+        async with client:
+            return await client.health_check(verbose=verbose)
+
+    return asyncio.run(run()), urls
 
 
-def test_health_check_verbose_returns_full_diagnostic():
-    client = _make_client()
-    with patch.object(client, "arcana_heartbeat", return_value=True):
-        client._models = MagicMock()
-        client._models.list_ids.return_value = ["m1", "m2"]
-        details = client.health_check(verbose=True)
+both = pytest.mark.parametrize("check", [_sync, _async], ids=["sync", "async"])
+
+
+@both
+@pytest.mark.parametrize("models, expected", [(200, True), (401, False), (502, False)])
+def test_only_models_is_asked_and_decides(check, models, expected):
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", FutureWarning)  # no ARCANA, no warning
+        result, urls = check(models, ARCANA_OK, verbose=False)
+    assert result is expected
+    assert urls == ["https://x/v1/models"]
+
+
+@both
+@pytest.mark.parametrize(
+    "models, arcana, summary",
+    [
+        (200, ARCANA_OK, "OK: /models lists 2 models. ARCANA answers."),
+        (200, 502, "OK: /models lists 2 models. ARCANA does not answer (HTTP 502)."),
+        (401, ARCANA_OK, "Not OK: /models failed, see 'error'. ARCANA answers."),
+        (
+            401,
+            502,
+            "Not OK: /models failed, see 'error'. ARCANA does not answer (HTTP 502).",
+        ),
+    ],
+)
+def test_verbose_reports_every_combination(check, models, arcana, summary):
+    details, _ = check(models, arcana, verbose=True)
+    models_ok, arcana_ok = models == 200, arcana == ARCANA_OK
+    error = details.pop("error")
+    assert (error is None) is models_ok
+    assert details == {
+        "ok": models_ok,
+        "summary": summary,
+        "base_url": "https://x/v1",
+        "models_ok": models_ok,
+        "model_count": 2 if models_ok else 0,
+        "arcana_ok": arcana_ok,
+        "arcana_error": None if arcana_ok else "HTTP 502",
+    }
+
+
+@both
+def test_verbose_names_the_exception_when_arcana_is_unreachable(check):
+    details, _ = check(200, ConnectionError("refused"), verbose=True)
     assert details["ok"] is True
-    assert details["models_ok"] is True
-    assert details["model_count"] == 2
-    assert details["arcana_ok"] is True
-    assert details["base_url"] == "https://example.com/v1"
-    assert details["error"] is None
-
-
-def test_health_check_returns_false_when_models_call_fails():
-    client = _make_client()
-    with patch.object(client, "arcana_heartbeat", return_value=True):
-        client._models = MagicMock()
-        client._models.list_ids.side_effect = RuntimeError("boom")
-        assert client.health_check() is False
-
-
-def test_health_check_verbose_surfaces_models_error():
-    client = _make_client()
-    with patch.object(client, "arcana_heartbeat", return_value=True):
-        client._models = MagicMock()
-        client._models.list_ids.side_effect = RuntimeError("auth failed")
-        details = client.health_check(verbose=True)
-    assert details["ok"] is False
-    assert details["models_ok"] is False
-    assert details["model_count"] == 0
-    assert details["arcana_ok"] is True
-    assert "auth failed" in details["error"]
-
-
-def test_health_check_returns_false_when_arcana_heartbeat_fails():
-    client = _make_client()
-    with patch.object(client, "arcana_heartbeat", return_value=False):
-        client._models = MagicMock()
-        client._models.list_ids.return_value = ["m1"]
-        assert client.health_check() is False
-
-
-def test_health_check_verbose_surfaces_arcana_failure():
-    client = _make_client()
-    with patch.object(client, "arcana_heartbeat", return_value=False):
-        client._models = MagicMock()
-        client._models.list_ids.return_value = ["m1"]
-        details = client.health_check(verbose=True)
-    assert details["ok"] is False
-    assert details["models_ok"] is True
-    assert details["arcana_ok"] is False
-    assert "arcana" in details["error"]
+    assert details["arcana_error"] == "ConnectionError: refused"

@@ -310,6 +310,10 @@ class ArcanaService:
         service responds with 204, ``False`` otherwise (including transport
         errors — it never raises).
         """
+        return self._heartbeat_error() is None
+
+    def _heartbeat_error(self) -> str | None:
+        """Say why the heartbeat failed, e.g. ``"HTTP 502"``; ``None`` if it is fine."""
         try:
             resp = self._request(
                 "get",
@@ -318,9 +322,9 @@ class ArcanaService:
                 timeout=10,
                 retry=False,
             )
-            return resp.status_code == 204
-        except Exception:
-            return False
+        except Exception as exc:
+            return f"{type(exc).__name__}: {exc}"
+        return None if resp.status_code == 204 else f"HTTP {resp.status_code}"
 
     def user_info(self) -> dict:
         """Return the current user's profile and arcana statistics.

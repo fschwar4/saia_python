@@ -28,9 +28,9 @@ What stops working
      - use the ``arcana`` field in ``/v1/chat/completions``
    * - ``client.arcana_version()``, ``client.arcana_heartbeat()``
      - use the same routes
-   * - ``client.health_check()``
-     - also asks for the ARCANA heartbeat, so it reports ``False`` once that is
-       gone; ``health_check(verbose=True)["models_ok"]`` shows the chat side alone
+   * - ``client.health_check(verbose=True)``
+     - only its ``arcana_ok`` and ``arcana_error``: ARCANA does not count for
+       ``ok``, and ``health_check()`` does not ask it
 
 Everything else, such as chat, completions, documents, voice and models, does not
 use these routes.

@@ -97,11 +97,10 @@ OOP Interface
 
    client = SAIAClient()
 
-   # Connectivity + auth check (combines /models GET with the ARCANA
-   # heartbeat). Returns bool by default; verbose=True returns a
-   # diagnostic dict listing which leg succeeded/failed.
+   # Connectivity + auth check: True if GET /models answers. verbose=True
+   # returns a diagnostic dict that also says whether ARCANA answers.
    client.health_check()
-   client.health_check(verbose=True)
+   print(client.health_check(verbose=True)["summary"])
 
    # Models
    client.models.list_ids()

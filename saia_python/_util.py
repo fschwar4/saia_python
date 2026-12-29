@@ -57,3 +57,35 @@ def progress_iter(
     except ImportError:
         return iter(items)
     return tqdm(items, desc=desc, unit=unit)
+
+
+def health_report(
+    base_url: str,
+    *,
+    model_count: int,
+    error: str | None,
+    arcana_error: str | None,
+) -> dict:
+    """Build the ``health_check(verbose=True)`` dict, sync and async alike.
+
+    Only ``error`` (from ``GET /models``) decides ``ok``. ARCANA is reported next
+    to it: it can be down, or switched off, while everything else works.
+    """
+    if error is None:
+        summary = f"OK: /models lists {model_count} models."
+    else:
+        summary = "Not OK: /models failed, see 'error'."
+    if arcana_error is None:
+        summary += " ARCANA answers."
+    else:
+        summary += f" ARCANA does not answer ({arcana_error})."
+    return {
+        "ok": error is None,
+        "summary": summary,
+        "base_url": base_url,
+        "models_ok": error is None,
+        "model_count": model_count,
+        "error": error,
+        "arcana_ok": arcana_error is None,
+        "arcana_error": arcana_error,
+    }

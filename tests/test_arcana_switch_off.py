@@ -28,7 +28,7 @@ def test_a_call_deep_inside_the_package_is_still_attributed_to_the_caller():
     client = SAIAClient(api_key="test")
     client._session = MagicMock()
     with pytest.warns(FutureWarning, match=MESSAGE) as record:
-        client.health_check()  # health_check -> arcana_heartbeat -> arcana
+        client.health_check(verbose=True)  # asks ARCANA through client.arcana
     (warning,) = _switch_off_warnings(record)
     assert warning.filename == __file__
 

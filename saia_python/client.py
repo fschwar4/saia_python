@@ -7,6 +7,7 @@ import logging
 import requests as _requests
 
 from ._http import DEFAULT_TIMEOUT, RetryPolicy, coerce_retry
+from ._util import health_report
 from .arcana import ArcanaService
 from .auth import resolve_credentials
 from .chat import ChatService
@@ -305,49 +306,43 @@ class SAIAClient:
     def health_check(self, *, verbose: bool = False) -> bool | dict:
         """Verify that the client can reach the API and authenticate.
 
-        Combines two cheap GETs:
-
-        - ``GET /models`` (authenticated) — confirms the API key resolves
-          and the chat backend is reachable.
-        - ``GET /arcanas/api/v1/heartbeat`` (cheap 204) — confirms the
-          ARCANA backend is reachable.
+        ``GET /models`` decides: it needs a valid API key and an answering
+        gateway. ARCANA does not count, because it can be down, or switched off,
+        while everything else works.
 
         Args:
-            verbose: If ``True``, return a diagnostic dict instead of a
-                bool. Useful in onboarding / setup scripts where you
-                want to surface *which* leg failed.
+            verbose: If ``True``, also ask ARCANA for its heartbeat and return a
+                diagnostic dict instead of a bool. Useful in onboarding / setup
+                scripts where you want to surface *what* failed.
 
         Returns:
-            ``True`` if both legs succeed, ``False`` otherwise. With
+            ``True`` if ``/models`` answers, ``False`` otherwise. With
             ``verbose=True``, a dict::
 
                 {
-                    "ok":            <bool>,
+                    "ok":            <bool>,      # same as models_ok
+                    "summary":       <str>,       # both results in one line
                     "base_url":      <str>,
                     "models_ok":     <bool>,
-                    "model_count":   <int>,    # 0 if models leg failed
+                    "model_count":   <int>,       # 0 if /models failed
+                    "error":         <str|None>,  # why /models failed
                     "arcana_ok":     <bool>,
-                    "error":         <str|None>,  # first leg that failed
+                    "arcana_error":  <str|None>,  # e.g. "HTTP 502"
                 }
         """
-        details: dict = {
-            "base_url": self._base_url,
-            "models_ok": False,
-            "model_count": 0,
-            "arcana_ok": False,
-            "error": None,
-        }
+        model_count, error = 0, None
         try:
-            model_ids = self.models.list_ids()
-            details["models_ok"] = True
-            details["model_count"] = len(model_ids)
+            model_count = len(self.models.list_ids())
         except Exception as exc:
-            details["error"] = f"models: {exc}"
-        details["arcana_ok"] = self.arcana_heartbeat()
-        if not details["arcana_ok"] and details["error"] is None:
-            details["error"] = "arcana heartbeat returned non-204"
-        details["ok"] = details["models_ok"] and details["arcana_ok"]
-        return details if verbose else bool(details["ok"])
+            error = f"models: {exc}"
+        if not verbose:
+            return error is None
+        return health_report(
+            self._base_url,
+            model_count=model_count,
+            error=error,
+            arcana_error=self.arcana._heartbeat_error(),
+        )
 
     def __repr__(self):
         return f"SAIAClient(base_url={self._base_url!r})"

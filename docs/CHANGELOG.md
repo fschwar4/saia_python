@@ -12,7 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **ARCANA: GWDG switches the API off in the second quarter of 2027.** That covers
   every route under `/v1/arcanas/api/v1` and the `arcana` field in
   `/v1/chat/completions` (GWDG's documentation, read 2026-12-29). `client.arcana`,
-  its async twin, the functional ARCANA calls, `health_check()` and
+  its async twin, the functional ARCANA calls, `health_check(verbose=True)` and
   `apply_arcana_fields()` now emit a `FutureWarning`, shown once per calling line.
   Nothing else changes. `docs/arcana_switch_off.rst` lists what stops working,
   what to do, and how to silence the warning.
@@ -26,6 +26,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `ChatTokenCount.notes`, and `summary(verbose=True)` prints the notes and
   warnings below the counts. `docs/tokenizers.rst` compares the models in a
   table and shows how to check one with a single request.
+
+### Changed
+
+- **`health_check()` no longer depends on ARCANA.** Only `GET /models` decides,
+  so the check stays `True` while ARCANA is down and after it is switched off.
+  Without `verbose` ARCANA is not asked at all. `health_check(verbose=True)`
+  reports both: new are `summary`, one line for the combination, and
+  `arcana_error`, e.g. `"HTTP 502"`. `error` now only holds why `/models` failed.
+  The async client behaves the same.
 
 ### Fixed
 
