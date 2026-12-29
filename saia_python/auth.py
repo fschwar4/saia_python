@@ -39,8 +39,26 @@ def _search_dirs() -> list[Path]:
 # ---------------------------------------------------------------------------
 
 
+#: A quoted value, optionally followed by a comment.
+_QUOTED_RE = re.compile(r"""\s*(["'])(.*?)\1\s*(?:#.*)?""")
+
+
+def _dotenv_value(raw: str) -> str:
+    """Read what follows ``KEY=``: without quotes and without a comment.
+
+    A ``#`` starts a comment only after whitespace and outside quotes, so it can
+    be part of a value.
+    """
+    if quoted := _QUOTED_RE.fullmatch(raw):
+        return quoted.group(2)
+    return re.sub(r"\s+#.*", "", raw).strip().strip("\"'")
+
+
 def _parse_dotenv(path: Path) -> dict[str, str]:
-    """Parse a .env file into a dict of all KEY=value pairs."""
+    """Parse a .env file into a dict of all ``KEY=value`` pairs.
+
+    A leading ``export`` is skipped, so a file that a shell can source works too.
+    """
     result: dict[str, str] = {}
     try:
         content = path.read_text(encoding="utf-8")
@@ -51,17 +69,26 @@ def _parse_dotenv(path: Path) -> dict[str, str]:
         if not line or line.startswith("#") or "=" not in line:
             continue
         key, _, value = line.partition("=")
-        result[key.strip()] = value.strip().strip("\"'")
+        key = re.sub(r"^export\s+", "", key.strip())
+        result[key] = _dotenv_value(value)
     return result
 
 
 def _find_dotenv() -> dict[str, str]:
-    """Find and parse the first .env file in search dirs."""
+    """Parse the .env files in the search dirs into one dict.
+
+    For each variable the first file that sets it wins, so a project's ``.env``
+    overrides the one in the home directory without hiding the variables it
+    does not set. An empty value counts as not set.
+    """
+    merged: dict[str, str] = {}
     for directory in _search_dirs():
         candidate = directory / _ENV_FILE
         if candidate.exists():
-            return _parse_dotenv(candidate)
-    return {}
+            for key, value in _parse_dotenv(candidate).items():
+                if value:
+                    merged.setdefault(key, value)
+    return merged
 
 
 # ---------------------------------------------------------------------------
@@ -216,7 +243,8 @@ def load_api_key(path: str | Path | None = None) -> str:
     3. ``.saia_api`` in the current working directory
     4. ``.saia_api`` in the home directory
     5. ``.env`` in the current working directory (looks for ``SAIA_API_KEY=...``)
-    6. ``.env`` in the home directory
+    6. ``.env`` in the home directory, also when the one in the current working
+       directory exists but does not set ``SAIA_API_KEY``
 
     Args:
         path: Optional explicit path to a ``.saia_api`` or ``.env`` file.

@@ -7,8 +7,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Tests that keep credentials out of the output.** The offline tests no longer
+  see the developer's key files and environment, and a failing live check prints
+  `<redacted>` instead of the API key or a part of it.
+
 ### Fixed
 
+- **A project's `.env` no longer hides the one in the home directory.** Only the
+  first `.env` found was read, so a project file without `SAIA_API_KEY` led to "No
+  SAIA API key found" although `~/.env` held the key. Now the nearer file wins per
+  variable, and an empty value counts as not set. This also holds for
+  `SAIA_USERNAME` and the ARCANA IDs. `export KEY=...` and a comment after the
+  value (`KEY=... # note`) are understood too.
+- **Streams keep every character.** SSE is now read as UTF-8 even if the server
+  names no charset (the sync client assumed Latin-1), and a raw U+2028 or similar
+  character in the text no longer drops a chunk, sync and async.
+- **`RetryPolicy.max_waiting_time` bounds every wait**, including the jitter and
+  `fallback_wait`. A `fallback_wait` beyond it now fails fast.
+- **A 429 whose `detail` is not a string** raises `RateLimitError` instead of
+  `AttributeError`.
+- **`arcana.upload()` resends the whole file** when a 429 is retried with
+  `retry_mutations=True`; the retry used to send an empty file.
+- **`save_images()` stays inside its directory.** An image whose name holds a path
+  is saved as `image-<n>.png`.
+- **Tokenizers.** Images that cannot be measured are recorded as `skipped` instead
+  of counting as 0 tokens. `download_all_tokenizers()` raises `ImportError` when
+  the `[tokenizer]` extra is missing and no longer stops at an error without a
+  message. A failed `force=True` download is no longer taken as complete, and a
+  "401" or "403" in a path or request id no longer reads as a gated repository.
 - **Links to GWDG's documentation.** It moved to `docs.ai.gwdg.de`, and the old
   addresses only led to an overview page (seen 2026-12-29). The README, the docs
   and the `saia_python.tokenizer` docstring now link to the new pages.

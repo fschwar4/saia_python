@@ -73,6 +73,35 @@ class TestLoadApiKey:
         monkeypatch.chdir(tmp_path)
         assert load_api_key() == "quoted-key"
 
+    def test_dotenv_in_cwd_without_the_key_does_not_hide_the_home_one(
+        self, monkeypatch, tmp_path
+    ):
+        home, project = tmp_path / "home", tmp_path / "project"
+        home.mkdir()
+        project.mkdir()
+        monkeypatch.setenv("HOME", str(home))
+        monkeypatch.setenv("USERPROFILE", str(home))
+        monkeypatch.chdir(project)
+        (home / ".env").write_text("SAIA_API_KEY=home-key\nSAIA_USERNAME=home\n")
+        (project / ".env").write_text("SAIA_API_KEY=\nSAIA_USERNAME=project\n")
+        assert load_api_key() == "home-key"  # an empty value counts as not set
+        assert load_username() == "project"  # the nearer file still wins
+
+    @pytest.mark.parametrize(
+        "line, value",
+        [
+            ("export SAIA_API_KEY=abc", "abc"),
+            ("SAIA_API_KEY=abc  # from the booking page", "abc"),
+            ("SAIA_API_KEY='abc' # from the booking page", "abc"),
+            ('SAIA_API_KEY="a # b"', "a # b"),
+            ("SAIA_API_KEY=a#b==", "a#b=="),
+        ],
+    )
+    def test_dotenv_export_and_comments(self, monkeypatch, tmp_path, line, value):
+        (tmp_path / ".env").write_text(line + "\n")
+        monkeypatch.chdir(tmp_path)
+        assert load_api_key() == value
+
     def test_nothing_found_raises(self, monkeypatch, tmp_path):
         monkeypatch.delenv("SAIA_API_KEY", raising=False)
         monkeypatch.chdir(tmp_path)

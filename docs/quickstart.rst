@@ -25,7 +25,8 @@ checked in order:
 
 1. ``SAIA_API_KEY`` environment variable
 2. ``.saia_api`` file (current directory, then home directory) containing the raw key
-3. ``.env`` file (current directory, then home directory) with ``SAIA_API_KEY=...``
+3. ``.env`` file (current directory, then home directory) with ``SAIA_API_KEY=...``;
+   a ``.env`` that does not set the key is passed over
 
 API keys are obtained through the `KISSKI LLM Service booking page <https://kisski.gwdg.de/leistungen/2-02-llm-service/>`_.
 

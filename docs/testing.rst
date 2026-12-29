@@ -257,7 +257,8 @@ limits:
 
 The checks read the key the way the client does (``SAIA_API_KEY``,
 ``.saia_api``, ``.env``), send it only to the configured base URL and never
-print it. Their prompts are fixed and generic, such as "What is the capital of
+print it: if one fails, pytest's output shows ``<redacted>`` in its place
+(``tests/_redact.py``). All other tests cannot see the key. Their prompts are fixed and generic, such as "What is the capital of
 France?". CI sets none of the variables, so there they are always skipped.
 
 The three route checks call the native service, plain and streamed, and check
