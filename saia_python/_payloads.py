@@ -19,13 +19,15 @@ instead of being retyped at every call site.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from typing import Any
 
 from ._util import warn_arcana_switch_off
 
 #: The GWDG gateway value that opts a chat request into the ARCANA retrieval
-#: pipeline. Sent as the ``inference-service`` header (see
-#: :func:`arcana_chat_headers`); without it retrieval never fires.
+#: pipeline, and into calling MCP servers. Sent as the ``inference-service``
+#: header (see :func:`arcana_chat_headers`, :func:`apply_mcp_servers`); without
+#: it neither happens.
 INFERENCE_SERVICE = "saia-openai-gateway"
 
 
@@ -181,3 +183,54 @@ def arcana_chat_headers(api_key: str, *, extra: dict | None = None) -> dict:
     if extra:
         headers.update(extra)
     return headers
+
+
+def apply_mcp_servers(
+    body: dict, mcp_servers: Sequence[str] | None
+) -> tuple[dict, dict | None]:
+    """Let the model call the tools of ``mcp_servers`` in this chat request.
+
+    Returns the body with ``mcp-servers`` and ``enable-tools`` set, and the
+    header that sends it through the gateway which calls the servers. Without
+    that header SAIA answers as if no server had been named. ``None`` or an
+    empty list returns the body unchanged and no headers.
+
+    Raises:
+        TypeError: If ``mcp_servers`` is not a list of URL strings, the only
+            form SAIA takes.
+        ValueError: If the body also holds function ``tools`` or a
+            ``response_format``. SAIA ignores both next to MCP servers, without
+            an error (seen 2026-12-29).
+    """
+    if mcp_servers is None:
+        return body, None
+    if isinstance(mcp_servers, str) or not all(
+        isinstance(url, str) for url in mcp_servers
+    ):
+        raise TypeError(
+            "mcp_servers must be a list of URL strings, e.g. "
+            "['https://mcp.example.com/mcp']. SAIA takes no settings per server, "
+            "so none for an Authorization header either."
+        )
+    if not mcp_servers:
+        return body, None
+    ignored = [
+        name
+        for name, given in (
+            ("response_format", body.get("response_format") is not None),
+            (
+                "function tools",
+                any(tool.get("type") == "function" for tool in body.get("tools") or ()),
+            ),
+        )
+        if given
+    ]
+    if ignored:
+        raise ValueError(
+            f"SAIA ignores {' and '.join(ignored)} in a request with mcp_servers "
+            "(seen 2026-12-29). Send them in separate requests."
+        )
+    return (
+        {**body, "enable-tools": True, "mcp-servers": list(mcp_servers)},
+        {"inference-service": INFERENCE_SERVICE},
+    )

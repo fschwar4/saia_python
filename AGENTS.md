@@ -43,6 +43,11 @@ in only via the optional `[async]` extra.
   required. As of 2026-11-22, GWDG's documentation does not list
   `/messages`; the route works (checked live that day). To re-check:
   `SAIA_MESSAGES_LIVE=1 pytest tests/test_live_messages_route.py`.
+- **`mcp_servers=` on chat** (`_payloads.apply_mcp_servers`) — lets the model call
+  public MCP servers; SAIA runs the calls. Field and gateway header belong
+  together: without the header SAIA ignores the field silently. As of 2026-12-29,
+  GWDG's documentation does not list the field. To re-check:
+  `SAIA_CHAT_MCP_LIVE=1 pytest tests/test_live_chat_mcp.py`.
 - **`structured.py`** — structured output: a Pydantic v2 model in, a validated
   instance out (`chat.completions_structured`, built on `response_format_for` +
   `parse_structured`). SAIA (vLLM) enforces the `json_schema` server-side, so

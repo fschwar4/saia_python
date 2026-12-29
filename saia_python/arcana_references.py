@@ -299,6 +299,7 @@ def split_compound_anchors(text: str) -> str:
 _ANCHOR_PREFIX_RE = re.compile(r"\[(?:RREF\d+[,;\s]+)*(?:RREF\d*|RRE|RR|R)?")
 _ENTRY_PREFIX_RE = re.compile(r"\[(?:RREF\d*|RRE|RR|R)?")
 _MARKER_HEAD = "\nReferences:"
+_EMPTY_BLOCK_RE = re.compile(r"\nReferences:\s*\Z")
 
 # A Markdown horizontal rule: three or more of one of -, * or _, spaces allowed;
 # and what an unfinished last line may still grow into.
@@ -321,6 +322,24 @@ def _separator_start(text: str, end: int, *, unfinished: bool = False) -> int:
             break
         start = line_end = newline
     return start
+
+
+def drop_empty_references(response: dict) -> dict:
+    """Remove an empty ``References:`` block from the answers in ``response``.
+
+    SAIA's gateway ends every non-streamed answer with a rule and
+    ``References:``, also when nothing was retrieved (seen 2026-12-29); a stream
+    does not carry it. A block with entries stays. Changes ``response`` in place
+    and returns it.
+    """
+    for choice in response.get("choices") or ():
+        message = choice.get("message") or {}
+        content = message.get("content")
+        if not isinstance(content, str):
+            continue
+        if (marker := _EMPTY_BLOCK_RE.search(content)) is not None:
+            message["content"] = content[: _separator_start(content, marker.start())]
+    return response
 
 
 def _could_be_marker(text: str, start: int) -> bool:

@@ -43,6 +43,7 @@ the two transports cannot drift.
 from __future__ import annotations
 
 import logging
+from collections.abc import Sequence
 from functools import cached_property
 from typing import TYPE_CHECKING, Any, cast
 
@@ -50,6 +51,7 @@ from ._async_http import aexecute, apost_chat_completion, apost_generation
 from ._async_streaming import AsyncSSEStream
 from ._http import RetryPolicy, coerce_retry, resolve_retry
 from ._payloads import (
+    apply_mcp_servers,
     arcana_chat_headers,
     build_chat_body,
     build_completion_body,
@@ -58,6 +60,7 @@ from ._payloads import (
     with_arcana_fields,
 )
 from ._util import health_report, warn_arcana_switch_off
+from .arcana_references import drop_empty_references
 from .auth import resolve_credentials
 from .exceptions import raise_for_status
 from .models import probe_model_id
@@ -128,6 +131,7 @@ class AsyncChatCompletions:
         top_p: float | None = None,
         max_tokens: int | None = None,
         stream: bool = False,
+        mcp_servers: Sequence[str] | None = None,
         retry: RetryPolicy | bool | None = None,
         **kwargs: Any,
     ) -> dict | AsyncSSEStream:
@@ -138,24 +142,32 @@ class AsyncChatCompletions:
         key); with ``stream=True`` returns an :class:`AsyncSSEStream` to iterate,
         e.g. with :func:`~saia_python.aiter_text`. ``retry`` overrides the
         service policy for this call (``False`` fails fast on a 429 with an
-        informative :class:`~saia_python.RateLimitError`).
+        informative :class:`~saia_python.RateLimitError`). ``mcp_servers`` lets
+        the model call public MCP servers, as in the sync method.
         """
         service = self._service
-        body = build_chat_body(
-            model,
-            messages,
-            temperature=temperature,
-            top_p=top_p,
-            max_tokens=max_tokens,
-            **kwargs,
+        body, headers = apply_mcp_servers(
+            build_chat_body(
+                model,
+                messages,
+                temperature=temperature,
+                top_p=top_p,
+                max_tokens=max_tokens,
+                **kwargs,
+            ),
+            mcp_servers,
         )
-        return await apost_generation(
+        result = await apost_generation(
             service._client,
             f"{service._base_url}/chat/completions",
             body,
+            headers=headers,
             stream=stream,
             policy=resolve_retry(service._retry, retry),
         )
+        if mcp_servers and isinstance(result, dict):
+            drop_empty_references(result)
+        return result
 
     # As in ChatCompletions: type checkers see create's signature, and at
     # runtime create is looked up on each call. The call returns create's

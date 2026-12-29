@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from functools import cached_property
 from typing import TYPE_CHECKING, Any, cast
 
 from ._http import RetryPolicy, coerce_retry, post_generation, resolve_retry
-from ._payloads import build_chat_body
+from ._payloads import apply_mcp_servers, build_chat_body
 from ._streaming import SSEStream
+from .arcana_references import drop_empty_references
 from .structured import ModelT, parse_structured, response_format_for
 
 if TYPE_CHECKING:
@@ -42,6 +44,7 @@ class ChatCompletions:
         top_p: float | None = None,
         max_tokens: int | None = None,
         stream: bool = False,
+        mcp_servers: Sequence[str] | None = None,
         retry: RetryPolicy | bool | None = None,
         **kwargs: Any,
     ) -> dict | SSEStream:
@@ -59,6 +62,11 @@ class ChatCompletions:
             top_p: Nucleus sampling parameter (0–1).
             max_tokens: Maximum tokens to generate.
             stream: If ``True``, return an :class:`SSEStream` of chunk dicts.
+            mcp_servers: URLs of public MCP servers whose tools the model may
+                call while it answers, e.g. ``["https://mcp.deepwiki.com/mcp"]``.
+                SAIA calls them, so what the model sends there leaves GWDG. Not
+                together with function ``tools`` or ``response_format``, which
+                SAIA would ignore. See :ref:`mcp-servers`.
             retry: Overrides the service's rate-limit retry policy for this
                 call (``False`` fails fast on a 429).
             **kwargs: Additional parameters forwarded to the API.
@@ -70,23 +78,35 @@ class ChatCompletions:
             When ``stream=True``: an ``SSEStream`` — iterate it for the
             response chunks; its ``rate_limits`` attribute exposes the same
             dict (available immediately, from the response headers).
+
+        Raises:
+            TypeError: ``mcp_servers`` is not a list of URL strings.
+            ValueError: ``mcp_servers`` comes with function ``tools`` or a
+                ``response_format``.
         """
         service = self._service
-        body = build_chat_body(
-            model,
-            messages,
-            temperature=temperature,
-            top_p=top_p,
-            max_tokens=max_tokens,
-            **kwargs,
+        body, headers = apply_mcp_servers(
+            build_chat_body(
+                model,
+                messages,
+                temperature=temperature,
+                top_p=top_p,
+                max_tokens=max_tokens,
+                **kwargs,
+            ),
+            mcp_servers,
         )
-        return post_generation(
+        result = post_generation(
             service._session,
             f"{service._base_url}/chat/completions",
             body,
+            headers=headers,
             stream=stream,
             policy=resolve_retry(service._retry, retry),
         )
+        if mcp_servers and isinstance(result, dict):
+            drop_empty_references(result)
+        return result
 
     # Calling the object is the same as create. Type checkers see create's
     # signature; at runtime create is looked up on each call, so a test that

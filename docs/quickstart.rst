@@ -240,6 +240,68 @@ JSON schemas; the model decides when to invoke them:
        print(final["choices"][0]["message"]["content"])
 
 
+.. _mcp-servers:
+
+MCP Servers
+-----------
+
+The model can call the tools of public MCP servers (Model Context Protocol)
+while it answers. Name their URLs in ``mcp_servers``:
+
+.. code-block:: python
+
+   from saia_python import text_of
+
+   response = client.chat.completions.create(
+       model="qwen3-30b-a3b-instruct-2507",
+       messages=[{
+           "role": "user",
+           "content": "Which wiki pages exist for the repository jlowin/fastmcp?",
+       }],
+       mcp_servers=["https://mcp.deepwiki.com/mcp"],
+   )
+   print(text_of(response))
+
+SAIA connects to the servers, runs the calls and returns the finished answer, so
+there is no tool loop to write. The model must support tools. The async client
+takes the same parameter.
+
+.. warning::
+
+   What the model sends to an MCP server leaves GWDG, and that can include parts
+   of the conversation. What the server returns goes into the model's context.
+   Name only servers you trust.
+
+What to know (seen 2026-12-29):
+
+- **Not documented by GWDG.** The library sends the field ``mcp-servers`` with the
+  gateway header, as GWDG's public
+  `Chat AI backend <https://github.com/gwdg/chat-ai/blob/7a5bf3b3fd9436071cb9b9d432731c1b51328b42/back/service.mjs>`_
+  does. It may change without notice.
+- **URLs only.** SAIA takes no settings per server, so a server that needs an
+  ``Authorization`` header cannot be used, nor one that only your machine can
+  reach. If SAIA cannot connect, the call raises an
+  :class:`~saia_python.APIError` that names the server.
+- **Not with function tools or a response format.** SAIA ignores both in such a
+  request without saying so. The library raises a ``ValueError`` instead; that
+  includes ``completions_structured``.
+- **Streams show the calls** as ``tool_calls`` named ``mcp.event``. They report
+  what happened and need no answer; :func:`~saia_python.iter_text` skips them.
+- **Only this route.** ``client.responses`` and ``client.messages`` answered as if
+  no server had been named.
+
+With the OpenAI SDK, set the parts yourself:
+
+.. code-block:: python
+
+   client.openai.chat.completions.create(
+       model="qwen3-30b-a3b-instruct-2507",
+       messages=[...],
+       extra_body={"enable-tools": True, "mcp-servers": ["https://mcp.deepwiki.com/mcp"]},
+       extra_headers={"inference-service": "saia-openai-gateway"},
+   )
+
+
 Structured Output
 -----------------
 

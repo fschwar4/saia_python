@@ -132,7 +132,7 @@ remain synchronous on `SAIAClient` — see
 
 | Service | Description | GWDG Docs |
 |---------|-------------|-----------|
-| **Chat AI** | Chat completions with streaming, tool calling, and structured output (Pydantic) | [Chat AI](https://docs.hpc.gwdg.de/services/ai-services/chat-ai/index.html) |
+| **Chat AI** | Chat completions with streaming, tool calling, public MCP servers, and structured output (Pydantic) | [Chat AI](https://docs.hpc.gwdg.de/services/ai-services/chat-ai/index.html) |
 | **Completions** | Raw-text completion on `/completions`: the model continues a prompt, without a chat template | [SAIA API](https://docs.hpc.gwdg.de/services/ai-services/saia/index.html) |
 | **Responses API** | OpenAI's Responses format on `/responses`, stateless | not listed (seen 2026-11-22) |
 | **Messages API** | Anthropic's Messages format on `/messages`, without the Anthropic SDK | not listed (seen 2026-11-22) |

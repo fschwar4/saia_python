@@ -248,6 +248,7 @@ limits:
 
 .. code-block:: bash
 
+   SAIA_CHAT_MCP_LIVE=1 pytest tests/test_live_chat_mcp.py
    SAIA_COMPLETIONS_LIVE=1 pytest tests/test_live_completions_route.py
    SAIA_MESSAGES_LIVE=1 pytest tests/test_live_messages_route.py
    SAIA_RATE_LIMITS_LIVE=1 pytest tests/test_live_rate_limits.py
@@ -272,6 +273,10 @@ requests:
    SAIA_COMPLETIONS_LIVE=1 SAIA_RESPONSES_LIVE=1 SAIA_MESSAGES_LIVE=1 \
        pytest tests/test_live_completions_route.py \
        tests/test_live_responses_route.py tests/test_live_messages_route.py
+
+The MCP check lets the model call DeepWiki, a public MCP server, with a fixed
+question. It notices when the undocumented ``mcp-servers`` field changes, and
+when one of the limits described in :ref:`mcp-servers` is gone.
 
 The tokenizer smoke test downloads a tokenizer from Hugging Face instead and
 needs the ``[tokenizer]`` extra:

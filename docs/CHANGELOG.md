@@ -19,6 +19,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **The model can call public MCP servers.** `client.chat.completions.create(...,
+  mcp_servers=["https://mcp.deepwiki.com/mcp"])` and its async twin send the
+  `mcp-servers` field together with the gateway header SAIA needs; without the
+  header SAIA ignores the field and still answers 200. SAIA runs the calls, so the
+  answer comes back finished. The field is not in GWDG's documentation (checked
+  live 2026-12-29). Since SAIA also ignores function `tools` and
+  `response_format` in such a request, combining them raises a `ValueError`. The
+  empty `References:` block SAIA appends to these answers is removed.
 - **Token counts say where they differ from SAIA's.** For
   `meta-llama-3.1-8b-instruct`, SAIA applies another chat template than the
   catalogue tokenizer, so `chat_template_tokens()` counts 20 tokens too few with

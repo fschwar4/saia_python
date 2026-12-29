@@ -49,7 +49,7 @@ text-generation routes, Voice AI, ARCANA (RAG), and document conversion services
 Wrapped Services
 ----------------
 
-- `Chat AI <https://docs.hpc.gwdg.de/services/ai-services/chat-ai/index.html>`_ — chat completions with streaming, tool calling, and structured output (Pydantic)
+- `Chat AI <https://docs.hpc.gwdg.de/services/ai-services/chat-ai/index.html>`_ — chat completions with streaming, tool calling, public MCP servers, and structured output (Pydantic)
 - `Completions <https://docs.hpc.gwdg.de/services/ai-services/saia/index.html>`_ — raw-text completion on ``/completions``: the model continues a prompt, without a chat template
 - Responses API — OpenAI's Responses format on ``/responses``, stateless; not in GWDG's documentation (seen 2026-11-22), see :doc:`implementation`
 - Messages API — Anthropic's Messages format on ``/messages``, without the Anthropic SDK; not in GWDG's documentation (seen 2026-11-22), see :doc:`implementation`
