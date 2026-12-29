@@ -115,25 +115,62 @@ The result separates the raw text from the template's scaffolding:
 :func:`~saia_python.tokenizer.subword_fertility` (with an ``include_special``
 flag) are thin wrappers when you only need one number.
 
+Does the count match SAIA's?
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
 The count uses the chat template published with the model's catalogue
-repository. Where SAIA serves the model with the same template, ``num_tokens``
-equals the ``prompt_tokens`` SAIA reports: on 2026-11-23 the two agreed exactly
-for ``qwen3-30b-a3b-instruct-2507`` and ``deepseek-v4.1-flash-1017``, with and
-without a system message.
+repository. Where SAIA applies the same template, ``num_tokens`` equals the
+``prompt_tokens`` SAIA reports. Compared on 2026-11-23 for the user message
+"Name three colours.":
 
-.. note::
+.. list-table::
+   :header-rows: 1
+   :widths: 46 27 27
 
-   ``meta-llama-3.1-8b-instruct`` is the exception. Its catalogue repository,
-   ``nvidia/Llama-3.1-8B-Instruct-FP8``, has a minimal template, while SAIA's
-   prompt for this model matches vLLM's tool-calling template for Llama 3.1
-   in its first version (`vLLM PR #8343
+   * - Model
+     - With a system message
+     - Without one
+   * - ``qwen3-30b-a3b-instruct-2507``
+     - same
+     - same
+   * - ``deepseek-v4.1-flash-1017``
+     - same
+     - same
+   * - ``meta-llama-3.1-8b-instruct``
+     - **20 tokens too low**
+     - **87 tokens too low**
+
+.. warning::
+
+   For ``meta-llama-3.1-8b-instruct`` the count is lower than what SAIA counts.
+   The catalogue repository, ``nvidia/Llama-3.1-8B-Instruct-FP8``, has a minimal
+   template, while SAIA's prompt for this model matches vLLM's tool-calling
+   template for Llama 3.1 in its first version (`vLLM PR #8343
    <https://github.com/vllm-project/vllm/pull/8343>`_) exactly. That template
    adds a knowledge-cutoff and a date line to the system block, plus a default
    system prompt about tool calling when the request has no system message.
-   So the count comes out lower than SAIA's ``prompt_tokens``: by 20 tokens
-   with a system message and by 87 without one (seen 2026-11-23 for the user
-   message "Name three colours."). A tokenizer whose ``chat_template`` is set
-   to that vLLM template, passed as ``tokenizer=``, reproduces SAIA's counts.
+   SAIA's own counts were unchanged on 2026-12-29.
+
+For that model the result says so itself: :attr:`ChatTokenCount.notes
+<saia_python.tokenizer.ChatTokenCount.notes>` holds the difference, and
+``summary(verbose=True)`` prints it below the counts, together with any
+warnings. To count exactly as SAIA does, pass a tokenizer whose
+``chat_template`` is set to that vLLM template as ``tokenizer=``; the note is
+then left out.
+
+To check a model yourself, compare the two numbers with one short request:
+
+.. code-block:: python
+
+   from saia_python import SAIAClient, chat_template_tokens, usage_of
+
+   model = "meta-llama-3.1-8b-instruct"
+   messages = [{"role": "user", "content": "Name three colours."}]
+
+   local = chat_template_tokens(model, messages)
+   answer = SAIAClient().chat.completions.create(model, messages, max_tokens=1)
+   print(local.num_tokens, "local,", usage_of(answer)["input_tokens"], "on SAIA")
+   print(local.summary(verbose=True))
 
 Sizing a RAG corpus
 ~~~~~~~~~~~~~~~~~~~~~

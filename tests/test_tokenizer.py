@@ -285,6 +285,38 @@ def test_counts_overhead_and_fertility_exactly():
     assert "tokens" in r.summary()
 
 
+def test_llama_count_notes_that_saia_counts_more(monkeypatch):
+    """SAIA applies another template to this model, so the count carries a
+    note, and the verbose summary shows it. The plain one stays one line."""
+    monkeypatch.setattr(tk, "load_tokenizer", lambda *a, **k: FakeTokenizer())
+    r = chat_template_tokens("meta-llama-3.1-8b-instruct", user="alpha beta")
+    assert len(r.notes) == 1
+    assert "20 more with a system message, 87 more without one" in r.notes[0]
+    assert r.warnings == []  # nothing went wrong
+    assert "\n" not in r.summary()
+    assert r.summary(verbose=True) == f"{r.summary()}\n  note: {r.notes[0]}"
+
+
+def test_no_note_for_other_models_or_a_tokenizer_passed_in(monkeypatch):
+    monkeypatch.setattr(tk, "load_tokenizer", lambda *a, **k: FakeTokenizer())
+    qwen = chat_template_tokens("qwen3-30b-a3b-instruct-2507", user="alpha")
+    assert qwen.notes == []
+    assert qwen.summary(verbose=True) == qwen.summary()
+    # A tokenizer passed in may carry SAIA's own template.
+    own = chat_template_tokens(
+        "meta-llama-3.1-8b-instruct", user="alpha", tokenizer=FakeTokenizer()
+    )
+    assert own.notes == []
+
+
+def test_verbose_summary_lists_the_warnings():
+    r = chat_template_tokens(tokenizer=FakeTokenizer(strict_user=True), system="alpha")
+    lines = r.summary(verbose=True).splitlines()
+    assert lines[0] == r.summary()
+    assert lines[1:] == [f"  warning: {text}" for text in r.warnings]
+    assert len(lines) > 1
+
+
 def test_length_and_overhead_wrappers_match_full_result():
     tok = FakeTokenizer()
     kwargs = dict(tokenizer=tok, system="alpha beta gamma", user="delta epsilon")

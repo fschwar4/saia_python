@@ -649,6 +649,19 @@ def load_tokenizer(
 # ---------------------------------------------------------------------------
 
 
+#: Catalogue repositories whose chat template differs from the one SAIA applies,
+#: with what is known about the difference. Dated observations, not constants of
+#: the API: docs/tokenizers.rst explains them and how to check them again.
+_TEMPLATE_NOTES: dict[str, str] = {
+    "nvidia/Llama-3.1-8B-Instruct-FP8": (
+        "SAIA counts more prompt tokens for meta-llama-3.1-8b-instruct than this "
+        "template: 20 more with a system message, 87 more without one (seen "
+        "2026-11-23, SAIA's counts unchanged on 2026-12-29). See "
+        "https://fschwar4.github.io/saia_python/tokenizers.html"
+    ),
+}
+
+
 @dataclass
 class ChatTokenCount:
     """The result of tokenizing a chat conversation against a model template.
@@ -686,6 +699,10 @@ class ChatTokenCount:
             counted tokens.
         warnings: Non-fatal issues — e.g. the chat template rejected the
             conversation (missing user turn) and a fallback was used.
+        notes: Known differences between this count and SAIA's own
+            ``prompt_tokens``, for a catalogue template that is not the one
+            SAIA applies (``meta-llama-3.1-8b-instruct``). Empty for a
+            tokenizer you pass in yourself.
     """
 
     model: str | None
@@ -703,14 +720,28 @@ class ChatTokenCount:
     rendered: str | None
     add_generation_prompt: bool
     warnings: list[str] = field(default_factory=list)
+    notes: list[str] = field(default_factory=list)
 
-    def summary(self) -> str:
-        """Return a one-line human-readable summary."""
-        return (
+    def summary(self, *, verbose: bool = False) -> str:
+        """Return a one-line human-readable summary.
+
+        Args:
+            verbose: Add a line for each of :attr:`warnings` and :attr:`notes`.
+        """
+        line = (
             f"{self.num_tokens} tokens "
             f"({self.num_text_tokens} text + {self.overhead_tokens} overhead, "
             f"{self.overhead_ratio_total:.1%} of total), "
             f"{self.num_words} words, fertility {self.fertility:.3f}"
+        )
+        if not verbose:
+            return line
+        return "\n".join(
+            [
+                line,
+                *(f"  warning: {text}" for text in self.warnings),
+                *(f"  note: {text}" for text in self.notes),
+            ]
         )
 
 
@@ -928,6 +959,7 @@ def chat_template_tokens(
         ValueError: If neither ``model`` nor ``tokenizer`` is provided, or if a
             message body is given both inline and as a file.
     """
+    from_catalogue = tokenizer is None
     if tokenizer is None:
         if model is None:
             raise ValueError("Provide either a 'model' or a preloaded 'tokenizer'.")
@@ -972,6 +1004,8 @@ def chat_template_tokens(
         except ValueError:
             resolved_repo = None
 
+    note = _TEMPLATE_NOTES.get(resolved_repo or "") if from_catalogue else None
+
     return ChatTokenCount(
         model=model,
         repo=resolved_repo,
@@ -988,6 +1022,7 @@ def chat_template_tokens(
         rendered=rendered,
         add_generation_prompt=effective_gen_prompt,
         warnings=warnings,
+        notes=[note] if note else [],
     )
 
 

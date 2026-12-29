@@ -5,6 +5,38 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Deprecated
+
+- **ARCANA: GWDG switches the API off in the second quarter of 2027.** That covers
+  every route under `/v1/arcanas/api/v1` and the `arcana` field in
+  `/v1/chat/completions` (GWDG's documentation, read 2026-12-29). `client.arcana`,
+  its async twin, the functional ARCANA calls, `health_check()` and
+  `apply_arcana_fields()` now emit a `FutureWarning`, shown once per calling line.
+  Nothing else changes. `docs/arcana_switch_off.rst` lists what stops working,
+  what to do, and how to silence the warning.
+
+### Added
+
+- **Token counts say where they differ from SAIA's.** For
+  `meta-llama-3.1-8b-instruct`, SAIA applies another chat template than the
+  catalogue tokenizer, so `chat_template_tokens()` counts 20 tokens too few with
+  a system message and 87 too few without one. The result now carries that in
+  `ChatTokenCount.notes`, and `summary(verbose=True)` prints the notes and
+  warnings below the counts. `docs/tokenizers.rst` compares the models in a
+  table and shows how to check one with a single request.
+
+### Fixed
+
+- **Rate-limit output: "resets in" was misleading.** `print(get_rate_limits())`
+  showed e.g. `hour … resets in 1h 18m`. The number is what SAIA sends, but it
+  is the time until the *full* quota is back: the 10-second and hour windows
+  slide, so that is up to twice the window length, and the day's reset is
+  midnight in Germany (seen 2026-12-29). The output now says `full quota back in
+  1h 18m`, the 429 message is worded alike, and the docs explain the windows.
+  The parsed fields and the retry are unchanged.
+
 ## [0.11.0] — 2026-11-23
 
 ### Added
