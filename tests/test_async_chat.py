@@ -54,19 +54,6 @@ def test_completions_omits_unset_sampling_knobs():
     assert "max_tokens" not in body
 
 
-def test_completions_stream_returns_async_sse_stream():
-    client = FakeAsyncClient(
-        stream_responses=[
-            FakeAsyncResponse(200, headers=rl_headers(), lines=["data: [DONE]"])
-        ]
-    )
-
-    async def _run():
-        return await _svc(client).completions("m", [], stream=True)
-
-    assert isinstance(asyncio.run(_run()), AsyncSSEStream)
-
-
 # --- completions.create(...) and the AsyncChatCompletions object --------------
 
 

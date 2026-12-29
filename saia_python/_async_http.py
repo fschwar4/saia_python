@@ -20,9 +20,10 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import Awaitable, Callable
+from enum import Enum
 from typing import TYPE_CHECKING, Any
 
-from ._http import RetryPolicy, _plan, _with_jitter
+from ._http import RetryPolicy, Timeout, _plan, _with_jitter
 from .exceptions import raise_for_status
 from .rate_limits import parse_rate_limits
 
@@ -77,6 +78,34 @@ async def aexecute(
         await sleep(wait)
 
 
+class ClientTimeout(Enum):
+    """Says "use the timeout the client was built with"; ``None`` means none."""
+
+    USE = "client"
+
+    def __repr__(self) -> str:
+        return "<the client's timeout>"
+
+
+CLIENT_TIMEOUT = ClientTimeout.USE
+
+
+def timeout_kwargs(timeout: Timeout | ClientTimeout) -> dict:
+    """The ``timeout`` argument for an ``httpx`` call, if it needs one.
+
+    ``httpx`` reads a tuple differently than ``requests``, so ``(connect, read)``
+    is translated.
+    """
+    if isinstance(timeout, ClientTimeout):
+        return {}
+    if isinstance(timeout, tuple):
+        import httpx
+
+        connect, read = timeout
+        return {"timeout": httpx.Timeout(read, connect=connect)}
+    return {"timeout": timeout}
+
+
 async def apost_generation(
     client: httpx.AsyncClient,
     url: str,
@@ -85,6 +114,7 @@ async def apost_generation(
     headers: dict | None = None,
     stream: bool = False,
     policy: RetryPolicy | None = None,
+    timeout: Timeout | ClientTimeout = CLIENT_TIMEOUT,
     sleep: AsyncSleep = asyncio.sleep,
 ) -> dict | Any:
     """POST a generation request and normalise the response (async).
@@ -96,7 +126,8 @@ async def apost_generation(
     ``"_rate_limits"`` key; for ``stream=True`` it returns a connected
     :class:`~saia_python.aio.AsyncSSEStream` (imported lazily to avoid a cycle),
     with the initial-429 retry already applied *before* the stream is exposed —
-    never mid-stream, exactly like the sync path.
+    never mid-stream, exactly like the sync path. ``timeout`` overrides the
+    client's own for this call.
     """
     policy = policy if policy is not None else RetryPolicy()
     if stream:
@@ -111,6 +142,7 @@ async def apost_generation(
             headers=stream_headers,
             policy=policy,
             sleep=sleep,
+            timeout=timeout,
         )
 
     resp = await aexecute(
@@ -122,6 +154,7 @@ async def apost_generation(
         sleep=sleep,
         json=body,
         headers=headers,
+        **timeout_kwargs(timeout),
     )
     raise_for_status(resp)
     result = resp.json()

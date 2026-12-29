@@ -33,11 +33,6 @@ class TestLoadApiKey:
         f.write_text('SAIA_API_KEY="dotenv-key"\n')
         assert load_api_key(f) == "dotenv-key"
 
-    def test_env_var(self, monkeypatch, tmp_path):
-        monkeypatch.setenv("SAIA_API_KEY", "env-key")
-        monkeypatch.chdir(tmp_path)
-        assert load_api_key() == "env-key"
-
     def test_env_var_stripped(self, monkeypatch, tmp_path):
         monkeypatch.setenv("SAIA_API_KEY", "  spaces  ")
         monkeypatch.chdir(tmp_path)

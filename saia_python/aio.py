@@ -47,9 +47,21 @@ from collections.abc import Sequence
 from functools import cached_property
 from typing import TYPE_CHECKING, Any, cast
 
-from ._async_http import aexecute, apost_chat_completion, apost_generation
+from ._async_http import (
+    CLIENT_TIMEOUT,
+    ClientTimeout,
+    aexecute,
+    apost_chat_completion,
+    apost_generation,
+)
 from ._async_streaming import AsyncSSEStream
-from ._http import RetryPolicy, coerce_retry, resolve_retry
+from ._http import (
+    GENERATION_TIMEOUT,
+    RetryPolicy,
+    Timeout,
+    coerce_retry,
+    resolve_retry,
+)
 from ._payloads import (
     apply_mcp_servers,
     arcana_chat_headers,
@@ -76,12 +88,10 @@ log = logging.getLogger(__name__)
 
 _ARCANA_PATH = "/arcanas/api/v1"
 
-# Data-plane default: a long read so a legitimately slow RAG/chat answer (which
-# can run for minutes) is not truncated. The read-only control-plane calls pass
-# their own short per-request cap instead. Mirrors the sync split (the chat path
-# is exempt from the control-plane timeout). httpx wants a float/httpx.Timeout,
-# not the requests-style (connect, read) tuple, so these are plain floats.
-_DATA_PLANE_READ_TIMEOUT = 300.0
+# The client is built with GENERATION_TIMEOUT, whose long read leaves room for a
+# slow RAG/chat answer. The read-only control-plane calls pass this short cap
+# instead, as on the sync side. httpx wants a float/httpx.Timeout, not the
+# requests-style (connect, read) tuple, so it is a plain float.
 _CONTROL_PLANE_TIMEOUT = 60.0
 
 __all__ = [
@@ -141,6 +151,7 @@ class _AsyncService:
         stream: bool,
         retry: RetryPolicy | bool | None,
         headers: dict | None = None,
+        timeout: Timeout | ClientTimeout = CLIENT_TIMEOUT,
     ) -> dict | AsyncSSEStream:
         """POST ``body`` to a generating ``route`` (e.g. ``"/completions"``).
 
@@ -153,6 +164,7 @@ class _AsyncService:
             headers=headers,
             stream=stream,
             policy=resolve_retry(self._retry, retry),
+            timeout=timeout,
         )
 
     def __repr__(self) -> str:
@@ -182,6 +194,7 @@ class AsyncChatCompletions:
         stream: bool = False,
         mcp_servers: Sequence[str] | None = None,
         retry: RetryPolicy | bool | None = None,
+        timeout: Timeout | ClientTimeout = CLIENT_TIMEOUT,
         **kwargs: Any,
     ) -> dict | AsyncSSEStream:
         """Send a chat completion request. See :meth:`ChatCompletions.create
@@ -192,7 +205,9 @@ class AsyncChatCompletions:
         e.g. with :func:`~saia_python.aiter_text`. ``retry`` overrides the
         service policy for this call (``False`` fails fast on a 429 with an
         informative :class:`~saia_python.RateLimitError`). ``mcp_servers`` lets
-        the model call public MCP servers, as in the sync method.
+        the model call public MCP servers, as in the sync method. ``timeout``
+        overrides the client's own for this call, in seconds or as ``(connect,
+        read)`` seconds; ``None`` waits forever.
         """
         body, headers = apply_mcp_servers(
             build_chat_body(
@@ -206,7 +221,12 @@ class AsyncChatCompletions:
             mcp_servers,
         )
         result = await self._service._generate(
-            CHAT_ROUTE, body, headers=headers, stream=stream, retry=retry
+            CHAT_ROUTE,
+            body,
+            headers=headers,
+            stream=stream,
+            retry=retry,
+            timeout=timeout,
         )
         return finish_chat_result(result, mcp_servers)
 
@@ -283,6 +303,7 @@ class AsyncCompletionsService(_AsyncService):
         top_p: float | None = None,
         stream: bool = False,
         retry: RetryPolicy | bool | None = None,
+        timeout: Timeout | ClientTimeout = CLIENT_TIMEOUT,
         **kwargs: Any,
     ) -> dict | AsyncSSEStream:
         """Complete a prompt as raw text. See :meth:`CompletionsService.create
@@ -301,7 +322,9 @@ class AsyncCompletionsService(_AsyncService):
             top_p=top_p,
             **kwargs,
         )
-        return await self._generate("/completions", body, stream=stream, retry=retry)
+        return await self._generate(
+            "/completions", body, stream=stream, retry=retry, timeout=timeout
+        )
 
 
 class AsyncResponsesService(_AsyncService):
@@ -322,6 +345,7 @@ class AsyncResponsesService(_AsyncService):
         top_p: float | None = None,
         stream: bool = False,
         retry: RetryPolicy | bool | None = None,
+        timeout: Timeout | ClientTimeout = CLIENT_TIMEOUT,
         **kwargs: Any,
     ) -> dict | AsyncSSEStream:
         """Create a response. See :meth:`ResponsesService.create
@@ -340,7 +364,9 @@ class AsyncResponsesService(_AsyncService):
             top_p=top_p,
             **kwargs,
         )
-        return await self._generate("/responses", body, stream=stream, retry=retry)
+        return await self._generate(
+            "/responses", body, stream=stream, retry=retry, timeout=timeout
+        )
 
 
 class AsyncMessagesService(_AsyncService):
@@ -361,6 +387,7 @@ class AsyncMessagesService(_AsyncService):
         top_p: float | None = None,
         stream: bool = False,
         retry: RetryPolicy | bool | None = None,
+        timeout: Timeout | ClientTimeout = CLIENT_TIMEOUT,
         **kwargs: Any,
     ) -> dict | AsyncSSEStream:
         """Create a message. See :meth:`MessagesService.create
@@ -379,7 +406,9 @@ class AsyncMessagesService(_AsyncService):
             top_p=top_p,
             **kwargs,
         )
-        return await self._generate("/messages", body, stream=stream, retry=retry)
+        return await self._generate(
+            "/messages", body, stream=stream, retry=retry, timeout=timeout
+        )
 
 
 class AsyncArcanaService(_AsyncService):
@@ -425,6 +454,7 @@ class AsyncArcanaService(_AsyncService):
         max_tokens: int | None = None,
         stream: bool = False,
         retry: RetryPolicy | bool | None = None,
+        timeout: Timeout | ClientTimeout = CLIENT_TIMEOUT,
         api_key: str | None = None,
         extra_headers: dict | None = None,
         **kwargs: Any,
@@ -435,10 +465,8 @@ class AsyncArcanaService(_AsyncService):
         fields and the ``inference-service`` header) comes from the shared
         :func:`~saia_python._payloads.with_arcana_fields` /
         :func:`~saia_python._payloads.arcana_chat_headers`, so it matches the
-        sync :meth:`ArcanaService.chat`. One deliberate difference: the injection
-        is applied **last**, so the retrieval fields cannot be disabled by a
-        stray caller key (the sync path lets a ``**kwargs`` override win), so
-        retrieval cannot be switched off by accident.
+        sync :meth:`ArcanaService.chat`. The injection is applied **last**, so
+        retrieval cannot be switched off by a stray keyword argument.
 
         Args:
             api_key: Override the instance key for this call — lets one pooled
@@ -459,7 +487,12 @@ class AsyncArcanaService(_AsyncService):
         )
         headers = arcana_chat_headers(api_key or self._api_key, extra=extra_headers)
         return await self._generate(
-            CHAT_ROUTE, body, headers=headers, stream=stream, retry=retry
+            CHAT_ROUTE,
+            body,
+            headers=headers,
+            stream=stream,
+            retry=retry,
+            timeout=timeout,
         )
 
     async def _get_json(
@@ -587,9 +620,8 @@ class AsyncSAIAClient:
         self._api_key, self._base_url = resolve_credentials(api_key, base_url, key_file)
         self._retry = coerce_retry(retry)
         if timeout is None:
-            timeout = httpx.Timeout(
-                connect=10.0, read=_DATA_PLANE_READ_TIMEOUT, write=10.0, pool=10.0
-            )
+            connect, read = GENERATION_TIMEOUT
+            timeout = httpx.Timeout(connect=connect, read=read, write=10.0, pool=10.0)
         self._client = httpx.AsyncClient(
             timeout=timeout,
             headers={

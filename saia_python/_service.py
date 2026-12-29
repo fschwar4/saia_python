@@ -9,7 +9,14 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from ._http import RetryPolicy, coerce_retry, post_generation, resolve_retry
+from ._http import (
+    GENERATION_TIMEOUT,
+    RetryPolicy,
+    Timeout,
+    coerce_retry,
+    post_generation,
+    resolve_retry,
+)
 from ._streaming import SSEStream
 
 if TYPE_CHECKING:
@@ -45,6 +52,7 @@ class Service:
         stream: bool,
         retry: RetryPolicy | bool | None,
         headers: dict | None = None,
+        timeout: Timeout = GENERATION_TIMEOUT,
     ) -> dict | SSEStream:
         """POST ``body`` to a generating ``route`` (e.g. ``"/completions"``).
 
@@ -57,6 +65,7 @@ class Service:
             headers=headers,
             stream=stream,
             policy=resolve_retry(self._retry, retry),
+            timeout=timeout,
         )
 
     def __repr__(self) -> str:

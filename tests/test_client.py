@@ -12,7 +12,6 @@ from unittest.mock import MagicMock
 import pytest
 
 from saia_python import RateLimitInfo, SAIAClient
-from saia_python._rate_limit_probe import RateLimitProbe
 from saia_python.exceptions import AuthenticationError
 
 from ._rate_limit_headers import CURRENT_OK, LEGACY_OK
@@ -21,14 +20,8 @@ _URL = "https://example.com/v1/chat/completions"
 
 
 def _make_client() -> SAIAClient:
-    client = SAIAClient.__new__(SAIAClient)
-    client._base_url = "https://example.com/v1"
+    client = SAIAClient(api_key="k", base_url="https://example.com/v1")
     client._session = MagicMock()
-    client._timeout = (10.0, 60.0)
-    client._models = None
-    client._rate_limit_probe = RateLimitProbe(
-        client._base_url, logging.getLogger("saia_python.client")
-    )
     return client
 
 

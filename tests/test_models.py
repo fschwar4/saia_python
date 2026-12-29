@@ -1,9 +1,12 @@
-"""Tests for ModelsService — list / list_raw / list_ids."""
+"""Tests for ModelsService — list / list_raw / list_ids / list_tool_capable."""
 
 from unittest.mock import MagicMock
 
 import pytest
+import requests
 
+from saia_python._http import RetryPolicy
+from saia_python.exceptions import AuthenticationError, RateLimitError
 from saia_python.models import (
     ModelsService,
     model_id_of,
@@ -156,3 +159,69 @@ class TestProbeModelId:
     def test_reads_the_same_id_keys_as_list_ids(self):
         models = [{"modelId": "a"}, {"model_name": "b"}]
         assert probe_model_id(models) == model_ids_of(models)[0] == "a"
+
+
+# --- list_tool_capable ------------------------------------------------------
+
+
+def _tool_service(answers: dict, *, retry=False) -> ModelsService:
+    """A service whose probe of each model gets the next of its answers."""
+    session = MagicMock()
+    listing = MagicMock(status_code=200, ok=True)
+    listing.json.return_value = {"data": [{"id": model} for model in answers]}
+    session.get.return_value = listing
+    queues = {model: list(queue) for model, queue in answers.items()}
+
+    def post(url, *, json, timeout):
+        answer = queues[json["model"]].pop(0)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    session.post.side_effect = post
+    return ModelsService(session, "https://x/v1", retry=retry)
+
+
+def _probe_answer(status: int = 200, *, tool: bool = False, **headers) -> MagicMock:
+    resp = MagicMock(status_code=status, ok=status < 400, headers=headers, text="")
+    message = {"tool_calls": [{"id": "1"}]} if tool else {"content": "no"}
+    resp.json.return_value = (
+        {"choices": [{"message": message}]} if status < 400 else {"detail": "refused"}
+    )
+    return resp
+
+
+def test_list_tool_capable_waits_out_a_rate_limit():
+    policy = RetryPolicy(jitter=(0.0, 0.0))
+    limited = _probe_answer(429, **{"retry-after": "0"})
+    service = _tool_service({"a": [limited, _probe_answer(tool=True)]}, retry=policy)
+    assert service.list_tool_capable() == ["a"]
+
+
+@pytest.mark.parametrize(
+    "status, error", [(429, RateLimitError), (401, AuthenticationError)]
+)
+def test_list_tool_capable_raises_when_it_cannot_tell(status, error):
+    # An empty list would read as "no model supports tools".
+    service = _tool_service({"a": [_probe_answer(status)]})
+    with pytest.raises(error):
+        service.list_tool_capable()
+
+
+def test_list_tool_capable_warns_about_a_model_it_could_not_probe(caplog):
+    service = _tool_service(
+        {
+            "down": [_probe_answer(503)],
+            "not allowed": [_probe_answer(403)],  # may concern this model only
+            "silent": [requests.exceptions.ReadTimeout("no answer")],
+            "refuses": [_probe_answer(400)],  # a real "no": tools are not supported
+            "text only": [_probe_answer()],
+            "able": [_probe_answer(tool=True)],
+        }
+    )
+    assert service.list_tool_capable() == ["able"]
+    warned = [record.getMessage() for record in caplog.records]
+    assert len(warned) == 3
+    assert "down" in warned[0] and "HTTP 503" in warned[0]
+    assert "not allowed" in warned[1] and "HTTP 403" in warned[1]
+    assert "silent" in warned[2] and "ReadTimeout" in warned[2]

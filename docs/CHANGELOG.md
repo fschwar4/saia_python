@@ -31,9 +31,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - The async `arcana.get()` sends a `/` in the name as `%2F` and refuses `""`,
     `"."` and `".."`, as the sync one does.
   - The sync `arcana.version()` accepts a version sent as a bare string.
+- **`saia_python.tokenizer` is a package now**, split by task into private
+  submodules. Every public name is still imported from `saia_python.tokenizer` or
+  `saia_python`.
+- **Calls that generate text give up after 300 seconds of silence.** That is new
+  for the sync chat, `completions`, `responses`, `messages` and `arcana.chat()`
+  calls, which waited forever for a server that never answers; the async client
+  already did this. `timeout=` now sets the limit per call, sync and async: seconds
+  or `(connect, read)` seconds, `None` for no limit. Before, it was sent to SAIA
+  in the request body and had no effect here. Raise it if you wait longer for an
+  answer without `stream=True`.
 
 ### Fixed
 
+- **`models.list_tool_capable()` no longer takes a reached rate limit for "no tool
+  support".** It waits per the client's retry policy, then raises
+  `RateLimitError`; a rejected key raises `AuthenticationError`. A model that is
+  down or silent is left out with a logged warning.
+- **The sync `arcana.chat()` always searches the arcana.** A keyword argument such
+  as `enable-tools` could switch retrieval off, and SAIA then answered without the
+  documents. The async method already prevented that.
+- **`arcana.create()` and `recreate()` say what happened.** If the arcana was
+  created and only a later step failed, the error says that it exists;
+  `recreate()` used to claim that it was gone. If recreating it got no answer, the
+  error says that this is unknown.
+- **Token counting accepts messages without text.** After a tool call the assistant
+  message has `"content": None`, on which `chat_template_tokens()` raised
+  `AttributeError`; it now counts no words.
+- **Closing `iter_text()` or `aiter_text()` before the first piece closes the
+  stream.** The connection used to stay open.
 - **A project's `.env` no longer hides the one in the home directory.** Only the
   first `.env` found was read, so a project file without `SAIA_API_KEY` led to "No
   SAIA API key found" although `~/.env` held the key. Now the nearer file wins per

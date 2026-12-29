@@ -6,7 +6,7 @@ from collections.abc import Sequence
 from functools import cached_property
 from typing import TYPE_CHECKING, Any, TypeVar, cast
 
-from ._http import RetryPolicy
+from ._http import GENERATION_TIMEOUT, RetryPolicy, Timeout
 from ._payloads import apply_mcp_servers, build_chat_body
 from ._service import Service
 from ._streaming import SSEStream
@@ -62,6 +62,7 @@ class ChatCompletions:
         stream: bool = False,
         mcp_servers: Sequence[str] | None = None,
         retry: RetryPolicy | bool | None = None,
+        timeout: Timeout = GENERATION_TIMEOUT,
         **kwargs: Any,
     ) -> dict | SSEStream:
         """Send a chat completion request.
@@ -85,6 +86,10 @@ class ChatCompletions:
                 SAIA would ignore. See :ref:`mcp-servers`.
             retry: Overrides the service's rate-limit retry policy for this
                 call (``False`` fails fast on a 429).
+            timeout: Seconds, or ``(connect, read)`` seconds, to wait for the
+                server; ``None`` waits forever. The read part is the longest
+                silence, not the length of the whole answer. A server that stays
+                silent raises :class:`requests.exceptions.ReadTimeout`.
             **kwargs: Additional parameters forwarded to the API.
 
         Returns:
@@ -112,7 +117,12 @@ class ChatCompletions:
             mcp_servers,
         )
         result = self._service._generate(
-            CHAT_ROUTE, body, headers=headers, stream=stream, retry=retry
+            CHAT_ROUTE,
+            body,
+            headers=headers,
+            stream=stream,
+            retry=retry,
+            timeout=timeout,
         )
         return finish_chat_result(result, mcp_servers)
 

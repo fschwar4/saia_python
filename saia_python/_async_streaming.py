@@ -20,8 +20,8 @@ import logging
 from collections.abc import AsyncIterator
 from typing import TYPE_CHECKING, Any
 
-from ._async_http import AsyncSleep
-from ._http import RetryPolicy, _plan, _with_jitter
+from ._async_http import CLIENT_TIMEOUT, AsyncSleep, ClientTimeout, timeout_kwargs
+from ._http import RetryPolicy, Timeout, _plan, _with_jitter
 from .exceptions import raise_for_status
 from .rate_limits import parse_rate_limits
 
@@ -90,6 +90,7 @@ class AsyncSSEStream:
         headers: dict | None = None,
         policy: RetryPolicy | None = None,
         sleep: AsyncSleep = asyncio.sleep,
+        timeout: Timeout | ClientTimeout = CLIENT_TIMEOUT,
     ) -> AsyncSSEStream:
         """Open the stream, retrying an initial 429 before exposing the body.
 
@@ -104,7 +105,9 @@ class AsyncSSEStream:
         policy = policy if policy is not None else RetryPolicy()
         attempt = 0
         while True:
-            cm = client.stream("POST", url, json=json, headers=headers)
+            cm = client.stream(
+                "POST", url, json=json, headers=headers, **timeout_kwargs(timeout)
+            )
             response = await cm.__aenter__()
             if response.status_code != 429 or not policy.applies(True):
                 return cls(cm, response)

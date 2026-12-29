@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from ._http import RetryPolicy
+from ._http import GENERATION_TIMEOUT, RetryPolicy, Timeout
 from ._payloads import build_response_body
 from ._service import Service
 from ._streaming import SSEStream
@@ -52,6 +52,7 @@ class ResponsesService(Service):
         top_p: float | None = None,
         stream: bool = False,
         retry: RetryPolicy | bool | None = None,
+        timeout: Timeout = GENERATION_TIMEOUT,
         **kwargs: Any,
     ) -> dict | SSEStream:
         """Create a response.
@@ -82,6 +83,10 @@ class ResponsesService(Service):
                 ``response.completed``).
             retry: Overrides the service's rate-limit retry policy for this
                 call (``False`` fails fast on a 429).
+            timeout: Seconds, or ``(connect, read)`` seconds, to wait for the
+                server; ``None`` waits forever. The read part is the longest
+                silence, not the length of the whole answer. A server that stays
+                silent raises :class:`requests.exceptions.ReadTimeout`.
             **kwargs: Additional parameters forwarded to the API (``tools``,
                 ``tool_choice``, ``text``, ``reasoning``, …).
 
@@ -110,4 +115,6 @@ class ResponsesService(Service):
             top_p=top_p,
             **kwargs,
         )
-        return self._generate("/responses", body, stream=stream, retry=retry)
+        return self._generate(
+            "/responses", body, stream=stream, retry=retry, timeout=timeout
+        )

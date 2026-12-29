@@ -194,6 +194,16 @@ Integration`_). The older form without ``.create``,
    ``qwen3-30b-a3b-instruct-2507``, which is not affected.
 
 
+Every call that generates text takes a ``timeout`` in seconds, or as ``(connect,
+read)`` seconds. The default is ``(10, 300)``: the call gives up when the server
+stays silent for five minutes. An answer that keeps streaming may take longer.
+Raise it for a long answer without ``stream=True``; ``None`` waits forever:
+
+.. code-block:: python
+
+   client.chat.completions.create(model=..., messages=[...], timeout=900)
+
+
 Tool Use (Function Calling)
 ---------------------------
 

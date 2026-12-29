@@ -13,13 +13,16 @@ import requests
 
 from ._http import (
     DEFAULT_TIMEOUT,
+    GENERATION_TIMEOUT,
     RetryPolicy,
+    Timeout,
     coerce_retry,
     execute,
     new_session_like,
     post_generation,
     resolve_retry,
 )
+from ._payloads import arcana_chat_headers, build_chat_body, with_arcana_fields
 from ._streaming import SSEStream
 from ._util import progress_iter, warn_arcana_switch_off
 from .exceptions import APIError, raise_for_status
@@ -103,6 +106,10 @@ def _json_or_none(resp) -> dict | None:
         return resp.json()
     except (json.JSONDecodeError, ValueError):
         return None
+
+
+class _CreatedError(APIError):
+    """A step after creating an arcana failed; the arcana itself exists."""
 
 
 class ArcanaService:
@@ -403,6 +410,10 @@ class ArcanaService:
         Returns:
             A dict with the created arcana name and the full ID
             (``owner/name``).
+
+        Raises:
+            APIError: The arcana was not created, or it was created and a later
+                step failed. The message says which.
         """
         if append_uuid:
             name = f"{name}-{_uuid.uuid4()}"
@@ -416,20 +427,24 @@ class ArcanaService:
         )
         raise_for_status(resp)
 
-        # Build the full owner/name ID
-        # Fetch details to get the owner_user_name
-        details = self.get(name)
-        owner = details.get("owner_user_name", "")
-        full_id = f"{owner}/{name}" if owner else name
+        # From here on the arcana exists, so a failure must say so: "failed"
+        # alone would make the caller create a second one.
+        full_id, step = name, "reading it back"
+        try:
+            owner = self.get(name).get("owner_user_name", "")
+            full_id, step = f"{owner}/{name}" if owner else name, "updating config.toml"
+            if update_toml:
+                from .auth import add_arcana_to_config
 
-        result = {"name": name, "id": full_id, "message": resp.json()}
+                add_arcana_to_config(full_id, label=toml_label)
+        except Exception as e:  # noqa: BLE001 — re-raise with what did succeed
+            raise _CreatedError(
+                f"arcana {full_id!r} was created, but {step} failed: {e}. "
+                f"Do not create it again; get({name!r}) shows it.",
+                status_code=getattr(e, "status_code", None),
+            ) from e
 
-        if update_toml:
-            from .auth import add_arcana_to_config
-
-            add_arcana_to_config(full_id, label=toml_label)
-
-        return result
+        return {"name": name, "id": full_id, "message": _json_or_none(resp)}
 
     def delete(
         self,
@@ -498,14 +513,22 @@ class ArcanaService:
 
         Raises:
             APIError: If recreation fails *after* the delete already
-                succeeded — the arcana is then gone. The message says so
-                explicitly so the operator recreates it before any consumer
+                succeeded. The message says whether the arcana is gone, exists
+                again, or may exist, so the operator can act before any consumer
                 (a config or manifest pin) points at the ID.
         """
         short = extract_arcana_name(name)
         self.delete(name)
         try:
             return self.create(short, append_uuid=False, update_toml=update_toml)
+        except _CreatedError:
+            raise  # it exists again; the message says what is left to do
+        except requests.RequestException as e:
+            raise APIError(
+                f"arcana {short!r} was DELETED, and recreating it got no answer: "
+                f"{e}. It may or may not exist now — check with get({short!r}) "
+                f"before any consumer (a config or manifest pin) points at its ID."
+            ) from e
         except Exception as e:  # noqa: BLE001 — re-raise with a louder message
             raise APIError(
                 f"arcana {short!r} was DELETED but could not be recreated: {e}. "
@@ -1411,6 +1434,7 @@ class ArcanaService:
         max_tokens: int | None = None,
         stream: bool = False,
         retry: RetryPolicy | bool | None = None,
+        timeout: Timeout = GENERATION_TIMEOUT,
         **kwargs,
     ) -> dict | SSEStream:
         """Chat with RAG context from an arcana.
@@ -1423,6 +1447,10 @@ class ArcanaService:
             messages: Chat messages.
             arcana_id: The arcana ID to use for retrieval.
             stream: If ``True``, return a generator yielding chunks.
+            timeout: Seconds, or ``(connect, read)`` seconds, to wait for the
+                server; ``None`` waits forever. The read part is the longest
+                silence, not the length of the whole answer. A server that stays
+                silent raises :class:`requests.exceptions.ReadTimeout`.
             **kwargs: Additional parameters forwarded to the API.
 
         Returns:
@@ -1431,31 +1459,26 @@ class ArcanaService:
             :class:`~saia_python.RateLimitInfo`). When ``stream=True``: an
             ``SSEStream`` whose ``rate_limits`` attribute exposes the same dict.
         """
-        body = {
-            "model": model,
-            "messages": messages,
-            "enable-tools": True,
-            "arcana": {"id": arcana_id},
-            **kwargs,
-        }
-        if temperature is not None:
-            body["temperature"] = temperature
-        if max_tokens is not None:
-            body["max_tokens"] = max_tokens
-
-        headers = {
-            "Authorization": f"Bearer {self._api_key}",
-            "Accept": "application/json",
-            "inference-service": "saia-openai-gateway",
-        }
-
+        # The retrieval fields go in last: without them SAIA answers 200 as well,
+        # but from no document, so no keyword argument may replace them.
+        body = with_arcana_fields(
+            build_chat_body(
+                model,
+                messages,
+                temperature=temperature,
+                max_tokens=max_tokens,
+                **kwargs,
+            ),
+            arcana_id,
+        )
         return post_generation(
             self._session,
             f"{self._base_url}/chat/completions",
             body,
-            headers=headers,
+            headers=arcana_chat_headers(self._api_key),
             stream=stream,
             policy=resolve_retry(self._retry, retry),
+            timeout=timeout,
         )
 
     def __repr__(self):

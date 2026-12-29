@@ -762,3 +762,74 @@ def test_upload_resends_the_whole_file_when_a_429_is_retried(tmp_path, overwrite
     svc.upload("kb", path, overwrite=overwrite)
     assert len(bodies) == 2
     assert all(b"the content" in body for body in bodies)
+
+
+class TestCreateReportsWhatHappened:
+    """A failure after the arcana was created must not read as "not created"."""
+
+    @staticmethod
+    def _service(*, post, get=None):
+        svc = _make_service()
+        svc._retry = RetryPolicy(on_rate_limit=False)
+        svc._session.delete.return_value = _ok_response()
+        svc._session.post.side_effect = [post]
+        svc._session.get.side_effect = [get]
+        return svc
+
+    @staticmethod
+    def _failed():
+        resp = MagicMock(status_code=503, ok=False, headers={}, text="busy")
+        resp.json.return_value = {"detail": "busy"}
+        return resp
+
+    @pytest.mark.parametrize("method", ["create", "recreate"])
+    def test_created_but_the_owner_is_unknown(self, method):
+        svc = self._service(post=_ok_response(), get=self._failed())
+        kwargs = {"append_uuid": False} if method == "create" else {}
+        with pytest.raises(APIError, match=r"'kb' was created, but .*busy") as info:
+            getattr(svc, method)("kb", **kwargs)
+        assert info.value.status_code == 503
+        assert "no longer exists" not in str(info.value)
+
+    def test_created_but_config_toml_was_not_updated(self, monkeypatch):
+        details = _ok_response()
+        details.json.return_value = {"owner_user_name": "owner"}
+        svc = self._service(post=_ok_response(), get=details)
+
+        def fail(*args, **kwargs):
+            raise OSError("read-only file system")
+
+        monkeypatch.setattr("saia_python.auth.add_arcana_to_config", fail)
+        with pytest.raises(APIError, match=r"'owner/kb' was created, but .*read-only"):
+            svc.create("kb", append_uuid=False, update_toml=True)
+
+    def test_not_created(self):
+        svc = self._service(post=self._failed())
+        with pytest.raises(APIError, match="^busy$"):
+            svc.create("kb")
+
+    def test_recreate_without_an_answer_does_not_claim_to_know(self):
+        svc = self._service(post=requests.exceptions.ReadTimeout("timed out"))
+        with pytest.raises(APIError, match=r"DELETED.*may or may not exist") as info:
+            svc.recreate("kb")
+        assert "no longer exists" not in str(info.value)
+
+
+@pytest.mark.parametrize("key", ["enable-tools", "arcana"])
+def test_chat_keeps_retrieval_on_whatever_the_caller_passes(key):
+    """Without ``enable-tools`` SAIA answers 200, but from no document."""
+    svc = _make_service()
+    resp = _ok_response()
+    resp.json.return_value = {}
+    svc._session.post.return_value = resp
+    svc.chat("m", [], "owner/kb", temperature=0, seed=1, **{key: False})
+    sent = svc._session.post.call_args.kwargs
+    assert sent["json"] == {
+        "model": "m",
+        "messages": [],
+        "temperature": 0,
+        "seed": 1,
+        "enable-tools": True,
+        "arcana": {"id": "owner/kb"},
+    }
+    assert sent["headers"]["inference-service"] == "saia-openai-gateway"

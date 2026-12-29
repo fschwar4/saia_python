@@ -399,9 +399,23 @@ def _read_text(stream: Iterable[Any], state: _ReadState) -> Generator[str, None,
         if tail:
             yield tail
     finally:
-        close = getattr(stream, "close", None)
-        if callable(close):
-            close()
+        _close(stream)
+
+
+def _close(stream: Any) -> None:
+    """Close ``stream`` if it can be closed."""
+    close = getattr(stream, "close", None)
+    if callable(close):
+        close()
+
+
+async def _aclose(stream: Any) -> None:
+    """The async twin of :func:`_close`; takes a sync ``close`` as well."""
+    close = getattr(stream, "aclose", None) or getattr(stream, "close", None)
+    if callable(close):
+        result = close()
+        if inspect.isawaitable(result):
+            await result
 
 
 async def _aread_text(
@@ -417,11 +431,7 @@ async def _aread_text(
         if tail:
             yield tail
     finally:
-        close = getattr(stream, "aclose", None) or getattr(stream, "close", None)
-        if callable(close):
-            result = close()
-            if inspect.isawaitable(result):
-                await result
+        await _aclose(stream)
 
 
 class TextIterator(Iterator[str]):
@@ -442,6 +452,7 @@ class TextIterator(Iterator[str]):
     ) -> None:
         self._state = _ReadState(references, strip_separator)
         self._pieces = _read_text(stream, self._state)
+        self._unread: Any = stream  # until the first piece is asked for
 
     @property
     def usage(self) -> dict[str, int | None]:
@@ -487,11 +498,15 @@ class TextIterator(Iterator[str]):
         return self._state.references
 
     def __next__(self) -> str:
+        self._unread = None
         return next(self._pieces)
 
     def close(self) -> None:
         """Stop reading and close the stream."""
         self._pieces.close()
+        # Closing a generator that never ran skips its ``finally``.
+        unread, self._unread = self._unread, None
+        _close(unread)
 
 
 class AsyncTextIterator(AsyncIterator[str]):
@@ -510,6 +525,7 @@ class AsyncTextIterator(AsyncIterator[str]):
     ) -> None:
         self._state = _ReadState(references, strip_separator)
         self._pieces = _aread_text(stream, self._state)
+        self._unread: Any = stream  # until the first piece is asked for
 
     @property
     def usage(self) -> dict[str, int | None]:
@@ -529,11 +545,15 @@ class AsyncTextIterator(AsyncIterator[str]):
         return self._state.references
 
     async def __anext__(self) -> str:
+        self._unread = None
         return await self._pieces.__anext__()
 
     async def aclose(self) -> None:
         """Stop reading and close the stream."""
         await self._pieces.aclose()
+        # Closing a generator that never ran skips its ``finally``.
+        unread, self._unread = self._unread, None
+        await _aclose(unread)
 
 
 def iter_text(

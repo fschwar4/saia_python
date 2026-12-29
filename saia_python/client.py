@@ -46,7 +46,8 @@ class SAIAClient:
             Stops those calls from hanging forever when the server accepts a
             request but never responds (e.g. while an arcana is locked
             mid-(re)index). A single ``float`` applies to both phases; pass
-            ``None`` to disable. Defaults to ``(10, 60)``.
+            ``None`` to disable. Defaults to ``(10, 60)``. The calls that
+            generate text take their own ``timeout`` (default ``(10, 300)``).
         retry: Rate-limit handling policy (:class:`~saia_python.RetryPolicy`),
             forwarded to the data-plane services (chat, completions,
             responses, messages, ARCANA chat, documents, voice). **On by default** — a 429 on an idempotent call is waited
@@ -144,7 +145,10 @@ class SAIAClient:
         """Model listing service."""
         if self._models is None:
             self._models = ModelsService(
-                self._session, self._base_url, timeout=self._timeout
+                self._session,
+                self._base_url,
+                timeout=self._timeout,
+                retry=self._retry,
             )
         return self._models
 

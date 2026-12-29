@@ -34,6 +34,15 @@ log = logging.getLogger(__name__)
 # inherit this cap, since they can legitimately run for minutes.
 DEFAULT_TIMEOUT: tuple[float, float] = (10.0, 60.0)
 
+#: A request timeout: seconds, ``(connect, read)`` seconds, or ``None`` for none.
+Timeout = float | tuple[float, float] | None
+
+#: Default timeout of the calls that generate text, sync and async. The read part
+#: is the longest silence: the wait for a whole answer, or for the next piece of
+#: a stream. It is long because a model may think for minutes, but finite,
+#: because ``requests`` alone would wait forever.
+GENERATION_TIMEOUT: tuple[float, float] = (10.0, 300.0)
+
 
 @dataclass
 class RetryPolicy:
@@ -222,6 +231,7 @@ def post_generation(
     headers: dict | None = None,
     stream: bool = False,
     policy: RetryPolicy | None = None,
+    timeout: Timeout = GENERATION_TIMEOUT,
     sleep: Callable[[float], object] = time.sleep,
 ) -> dict | SSEStream:
     """POST a generation request and normalise the response.
@@ -251,6 +261,8 @@ def post_generation(
             as idempotent and an initial 429 is retried per the policy — and
             for streaming the retry happens *before* the stream is exposed
             (never mid-stream).
+        timeout: Seconds or ``(connect, read)`` seconds for each attempt;
+            ``None`` waits forever.
         sleep: Injectable sleep hook (tests pass a recorder so they never block).
 
     Returns:
@@ -272,6 +284,7 @@ def post_generation(
             json=stream_body,
             headers=stream_headers,
             stream=True,
+            timeout=timeout,
         )
         return SSEStream(resp)
 
@@ -284,6 +297,7 @@ def post_generation(
         sleep=sleep,
         json=body,
         headers=headers,
+        timeout=timeout,
     )
     raise_for_status(resp)
     result = resp.json()

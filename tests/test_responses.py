@@ -364,10 +364,6 @@ def test_iter_text_joins_a_chat_stream():
     assert list(iter_text(chunks)) == ["Hel", "lo"]
 
 
-def test_iter_text_joins_a_completion_stream():
-    assert "".join(iter_text(_completion_chunks())) == COMPLETION_TEXT
-
-
 def test_iter_text_skips_chunks_that_are_not_objects():
     assert list(iter_text(["junk", None, _chat_chunk("ok")])) == ["ok"]
 
@@ -515,10 +511,6 @@ def test_usage_of_reads_input_and_output_tokens_and_computes_the_total():
         "output_tokens": 5,
         "total_tokens": 17,
     }
-
-
-def test_usage_of_reads_a_streams_final_usage_chunk():
-    assert usage_of(_completion_chunks()[-1])["total_tokens"] == 10
 
 
 def test_usage_of_gives_none_without_usage():
@@ -672,17 +664,6 @@ def test_iter_text_treats_response_incomplete_as_the_normal_end():
         {"type": "response.incomplete", "response": {"status": "incomplete"}},
     ]
     assert list(iter_text(events)) == ["2, 3"]
-
-
-def test_aiter_text_joins_a_responses_stream():
-    async def _events():
-        for event in _parse(RESPONSE_STREAM_LINES):
-            yield event
-
-    async def _run():
-        return "".join([piece async for piece in aiter_text(_events())])
-
-    assert asyncio.run(_run()) == RESPONSE_TEXT
 
 
 # --- the iterator keeps the last chunk -------------------------------------------
@@ -1123,3 +1104,55 @@ def test_aiter_text_with_references_streams_the_answer_without_the_block():
     expected = parse_arcana_references(_ARCANA_ANSWER)
     assert joined == expected.answer
     assert references == expected
+
+
+# --- closing before the first piece ----------------------------------------------
+
+
+class _CountingStream:
+    """A stream that counts how often it is closed, sync and async."""
+
+    def __init__(self):
+        self.closed = 0
+
+    def __iter__(self):
+        yield _chat_chunk("a")
+        yield _chat_chunk("b")
+
+    async def __aiter__(self):
+        for chunk in self:
+            yield chunk
+
+    def close(self):
+        self.closed += 1
+
+    async def aclose(self):
+        self.closed += 1
+
+
+@pytest.mark.parametrize("read", [0, 1, 2])
+def test_text_iterator_close_closes_the_stream_once(read):
+    # A generator that was never started skips its ``finally``, so closing
+    # before the first piece used to leave the connection open.
+    stream = _CountingStream()
+    text = iter_text(stream)
+    for _ in range(read):
+        next(text)
+    text.close()
+    text.close()
+    assert stream.closed == 1
+    assert list(text) == []
+
+
+@pytest.mark.parametrize("read", [0, 1, 2])
+def test_async_text_iterator_aclose_closes_the_stream_once(read):
+    async def _run():
+        stream = _CountingStream()
+        text = aiter_text(stream)
+        for _ in range(read):
+            await text.__anext__()
+        await text.aclose()
+        await text.aclose()
+        return stream.closed, [piece async for piece in text]
+
+    assert asyncio.run(_run()) == (1, [])

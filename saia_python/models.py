@@ -2,15 +2,17 @@
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Iterable
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
-from ._http import DEFAULT_TIMEOUT
+import requests
+
+from ._http import DEFAULT_TIMEOUT, RetryPolicy, Timeout, coerce_retry, execute
 from ._util import progress_iter
 from .exceptions import raise_for_status
 
-if TYPE_CHECKING:
-    import requests
+log = logging.getLogger(__name__)
 
 
 #: The keys a listing entry may hold its model id under, in order of trust.
@@ -67,6 +69,13 @@ def model_ids_of(models: Iterable[object]) -> list[str]:
     return list(seen)
 
 
+def _calls_a_tool(answer: object) -> bool:
+    """Whether a chat answer's first choice calls a tool."""
+    choices = answer.get("choices") if isinstance(answer, dict) else None
+    message = (choices[0].get("message") or {}) if choices else {}
+    return bool(message.get("tool_calls"))
+
+
 def probe_model_id(models: list) -> str | None:
     """Pick a model id for a request that only needs *some* served model.
 
@@ -104,6 +113,9 @@ class ModelsService:
             single ``float`` applies to both phases; pass ``None`` to disable.
             Defaults to ``(10, 60)``. (The tool-capability probe keeps its own
             per-request ``timeout``.)
+        retry: The rate-limit :class:`~saia_python.RetryPolicy` of the
+            tool-capability probe (``None`` gives the defaults, ``False``
+            disables retry).
     """
 
     def __init__(
@@ -111,11 +123,13 @@ class ModelsService:
         session: requests.Session,
         base_url: str,
         *,
-        timeout: float | tuple[float, float] | None = DEFAULT_TIMEOUT,
+        timeout: Timeout = DEFAULT_TIMEOUT,
+        retry: RetryPolicy | bool | None = None,
     ):
         self._session = session
         self._base_url = base_url
         self._timeout = timeout
+        self._retry = coerce_retry(retry)
 
     def list_raw(self) -> dict:
         """Return the raw ``/models`` response envelope, as the API sent it.
@@ -161,7 +175,14 @@ class ModelsService:
             verbose: If ``True``, print per-model results during probing.
 
         Returns:
-            A list of model ID strings that responded with a tool call.
+            A list of model ID strings that responded with a tool call. A model
+            that could not be probed (it is down, or did not answer in time) is
+            left out with a logged warning.
+
+        Raises:
+            RateLimitError: The rate limit is reached and the retry policy gave
+                up. An empty or short list would read as "no tool support".
+            AuthenticationError: The API key was rejected.
 
         Note:
             This method consumes API quota (one request per model) and may
@@ -197,23 +218,35 @@ class ModelsService:
                 "tools": _PROBE_TOOLS,
                 "max_tokens": 50,
             }
+            problem = None
+            has_tools = False
             try:
-                resp = self._session.post(
+                resp = execute(
+                    self._session,
+                    "post",
                     f"{self._base_url}/chat/completions",
+                    policy=self._retry,
+                    idempotent=True,
                     json=body,
                     timeout=30,
                 )
-                data = resp.json()
-                msg = data.get("choices", [{}])[0].get("message", {})
-                has_tools = bool(msg.get("tool_calls"))
-                if has_tools:
-                    capable.append(mid)
-                if verbose:
-                    status = "tool_calls" if has_tools else "no tools"
-                    print(f"  {mid:<45} {status}")
-            except Exception as e:
-                if verbose:
-                    print(f"  {mid:<45} error: {e}")
+                if resp.status_code in (401, 429):
+                    # True for every model, and no word about this one.
+                    raise_for_status(resp)
+                if resp.status_code == 403 or resp.status_code >= 500:
+                    problem = f"HTTP {resp.status_code}"
+                elif resp.status_code < 400:
+                    has_tools = _calls_a_tool(resp.json())
+                # Another 4xx is an answer: SAIA rejects tools for this model.
+            except (requests.RequestException, ValueError) as exc:
+                problem = f"{type(exc).__name__}: {exc}"
+            if problem is not None:
+                log.warning("list_tool_capable: could not probe %s (%s)", mid, problem)
+            if has_tools:
+                capable.append(mid)
+            if verbose:
+                status = "tool_calls" if has_tools else "no tools"
+                print(f"  {mid:<45} {f'error: {problem}' if problem else status}")
 
         return capable
 
