@@ -12,6 +12,7 @@ offline gate by default.
 from __future__ import annotations
 
 import os
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -21,6 +22,11 @@ from saia_python.tokenizer import (
     GWDG_MODEL_REPOS,
     ChatTokenCount,
     TokenizerService,
+    _catalogue,
+    _corpus,
+    _counting,
+    _download,
+    _service,
     chat_template_length,
     chat_template_tokens,
     resolve_repo,
@@ -101,8 +107,8 @@ class FakeTokenizer:
 def test_registry_is_well_formed():
     assert len(GWDG_MODEL_REPOS) >= 27
     # no id or display name is listed twice (the dicts would silently collapse)
-    assert len(GWDG_MODEL_REPOS) == len(tk._MODEL_TABLE)
-    assert len(tk._DISPLAY_NORM_TO_REPO) == len(tk._MODEL_TABLE)
+    assert len(GWDG_MODEL_REPOS) == len(_catalogue._MODEL_TABLE)
+    assert len(_catalogue._DISPLAY_NORM_TO_REPO) == len(_catalogue._MODEL_TABLE)
     # every value is a plausible org/name HF repo
     for mid, repo in GWDG_MODEL_REPOS.items():
         assert "/" in repo and not repo.startswith("/"), (mid, repo)
@@ -173,7 +179,7 @@ def test_download_returns_cached_without_network(tmp_path):
     repo = tk.resolve_repo("openai-gpt-oss-120b")
     cached = tmp_path / repo
     cached.mkdir(parents=True)
-    (cached / tk._COMPLETE_MARKER).write_text("ok", encoding="utf-8")
+    (cached / _download._COMPLETE_MARKER).write_text("ok", encoding="utf-8")
     out = tk.download_tokenizer("openai-gpt-oss-120b", cache_dir=tmp_path)
     assert out == cached
 
@@ -192,10 +198,10 @@ def test_partial_download_is_not_treated_as_complete(tmp_path, monkeypatch):
         def snapshot_download(self, **kwargs):
             calls["kwargs"] = kwargs
 
-    monkeypatch.setattr(tk, "_require", lambda name: _FakeHub())
+    monkeypatch.setattr(_download, "_require", lambda name: _FakeHub())
     out = tk.download_tokenizer("openai-gpt-oss-120b", cache_dir=tmp_path)
     assert "kwargs" in calls  # re-downloaded rather than trusting the partial dir
-    assert (out / tk._COMPLETE_MARKER).exists()  # marker written after success
+    assert (out / _download._COMPLETE_MARKER).exists()  # marker written after success
 
 
 def test_download_gated_raises_expressive_error(tmp_path, monkeypatch):
@@ -207,7 +213,7 @@ def test_download_gated_raises_expressive_error(tmp_path, monkeypatch):
         def snapshot_download(self, **kwargs):
             raise GatedRepoError("403 Client Error. Cannot access gated repo")
 
-    monkeypatch.setattr(tk, "_require", lambda name: _Hub())
+    monkeypatch.setattr(_download, "_require", lambda name: _Hub())
     with pytest.raises(tk.GatedRepoAccessError) as excinfo:
         tk.download_tokenizer("medgemma-27b-it", cache_dir=tmp_path, force=True)
     msg = str(excinfo.value)
@@ -216,7 +222,9 @@ def test_download_gated_raises_expressive_error(tmp_path, monkeypatch):
     assert "HF_TOKEN" in msg
     assert excinfo.value.__cause__ is not None  # original error preserved
     # No completion marker is written on failure.
-    assert not (tmp_path / "google/medgemma-27b-it" / tk._COMPLETE_MARKER).exists()
+    assert not (
+        tmp_path / "google/medgemma-27b-it" / _download._COMPLETE_MARKER
+    ).exists()
 
 
 def test_failed_forced_download_is_not_treated_as_complete(tmp_path, monkeypatch):
@@ -227,10 +235,10 @@ def test_failed_forced_download_is_not_treated_as_complete(tmp_path, monkeypatch
             raise OSError("connection lost")
 
     model = "openai-gpt-oss-120b"
-    marker = tmp_path / tk.resolve_repo(model) / tk._COMPLETE_MARKER
+    marker = tmp_path / tk.resolve_repo(model) / _download._COMPLETE_MARKER
     marker.parent.mkdir(parents=True)
     marker.write_text("ok", encoding="utf-8")
-    monkeypatch.setattr(tk, "_require", lambda name: _Hub())
+    monkeypatch.setattr(_download, "_require", lambda name: _Hub())
     with pytest.raises(OSError, match="connection lost"):
         tk.download_tokenizer(model, cache_dir=tmp_path, force=True, token="t")
     assert not marker.exists()
@@ -241,7 +249,7 @@ def test_download_non_gated_error_propagates(tmp_path, monkeypatch):
         def snapshot_download(self, **kwargs):
             raise OSError("disk full")
 
-    monkeypatch.setattr(tk, "_require", lambda name: _Hub())
+    monkeypatch.setattr(_download, "_require", lambda name: _Hub())
     with pytest.raises(OSError, match="disk full"):
         tk.download_tokenizer(
             "qwen3-coder-30b-a3b-instruct", cache_dir=tmp_path, force=True
@@ -272,7 +280,7 @@ class _FakeTensor:
     ],
 )
 def test_to_id_list_normalises_shapes(obj, expected):
-    assert tk._to_id_list(obj) == expected
+    assert _counting._to_id_list(obj) == expected
 
 
 # ---------------------------------------------------------------------------
@@ -303,10 +311,26 @@ def test_counts_overhead_and_fertility_exactly():
     assert "tokens" in r.summary()
 
 
+def test_a_message_without_text_counts_no_words():
+    """After a tool call, the assistant message has ``"content": None``."""
+
+    class _Tokenizer(FakeTokenizer):
+        def apply_chat_template(self, messages, **kwargs):
+            filled = [{**m, "content": m["content"] or ""} for m in messages]
+            return super().apply_chat_template(filled, **kwargs)
+
+    call = {"role": "assistant", "content": None, "tool_calls": [{"id": "1"}]}
+    messages = [{"role": "user", "content": "alpha beta"}, call]
+    r = chat_template_tokens(messages=messages, tokenizer=_Tokenizer())
+    assert r.num_words == 2
+    assert r.num_text_tokens == 2
+    assert _counting._manual_render(messages) == "user: alpha beta\nassistant: "
+
+
 def test_llama_count_notes_that_saia_counts_more(monkeypatch):
     """SAIA applies another template to this model, so the count carries a
     note, and the verbose summary shows it. The plain one stays one line."""
-    monkeypatch.setattr(tk, "load_tokenizer", lambda *a, **k: FakeTokenizer())
+    monkeypatch.setattr(_counting, "load_tokenizer", lambda *a, **k: FakeTokenizer())
     r = chat_template_tokens("meta-llama-3.1-8b-instruct", user="alpha beta")
     assert len(r.notes) == 1
     assert "20 more with a system message, 87 more without one" in r.notes[0]
@@ -316,7 +340,7 @@ def test_llama_count_notes_that_saia_counts_more(monkeypatch):
 
 
 def test_no_note_for_other_models_or_a_tokenizer_passed_in(monkeypatch):
-    monkeypatch.setattr(tk, "load_tokenizer", lambda *a, **k: FakeTokenizer())
+    monkeypatch.setattr(_counting, "load_tokenizer", lambda *a, **k: FakeTokenizer())
     qwen = chat_template_tokens("qwen3-30b-a3b-instruct-2507", user="alpha")
     assert qwen.notes == []
     assert qwen.summary(verbose=True) == qwen.summary()
@@ -490,7 +514,7 @@ def test_download_all_tolerates_per_model_failure(tmp_path, monkeypatch):
             raise RuntimeError("gated repo / network error")
         return tmp_path / model
 
-    monkeypatch.setattr(tk, "download_tokenizer", fake_download)
+    monkeypatch.setattr(_download, "download_tokenizer", fake_download)
     result = tk.download_all_tokenizers(models=["ok", "bad"])
     assert result["ok"] == tmp_path / "ok"
     assert result["bad"] is None  # failure recorded, batch not aborted
@@ -504,7 +528,7 @@ def test_download_all_verbose_survives_an_error_without_a_message(
             raise TimeoutError  # str() is ""
         return tmp_path / model
 
-    monkeypatch.setattr(tk, "download_tokenizer", fake_download)
+    monkeypatch.setattr(_download, "download_tokenizer", fake_download)
     result = tk.download_all_tokenizers(models=["bad", "ok"], verbose=True)
     assert result == {"bad": None, "ok": tmp_path / "ok"}
     assert "FAILED: TimeoutError\n" in capsys.readouterr().out
@@ -514,7 +538,7 @@ def test_download_all_raises_when_the_extra_is_missing(tmp_path, monkeypatch):
     def missing(name):
         raise ImportError("pip install saia-python[tokenizer]")
 
-    monkeypatch.setattr(tk, "_require", missing)
+    monkeypatch.setattr(_download, "_require", missing)
     with pytest.raises(ImportError, match="tokenizer"):
         tk.download_all_tokenizers(
             models=["openai-gpt-oss-120b"], cache_dir=tmp_path, token="t"
@@ -537,14 +561,14 @@ def test_looks_gated_reads_the_status_not_any_number():
         RuntimeError("401 Client Error: Unauthorized for url"),
         RuntimeError("Access to this gated repo is restricted"),
     ):
-        assert tk._looks_gated(exc), exc
+        assert _download._looks_gated(exc), exc
     for exc in (
         HfHubHTTPError(404),
         OSError("No space left on device: '/data/403/tokenizer.json'"),
         RuntimeError("500 Server Error (Request ID: Root=1-401f)"),
         RuntimeError("shards could not be aggregated"),
     ):
-        assert not tk._looks_gated(exc), exc
+        assert not _download._looks_gated(exc), exc
 
 
 def test_describe_download_error_flags_gated_with_url():
@@ -552,16 +576,16 @@ def test_describe_download_error_flags_gated_with_url():
     class GatedRepoError(Exception):
         pass
 
-    msg = tk._describe_download_error("medgemma-27b-it", GatedRepoError("403"))
+    msg = _download._describe_download_error("medgemma-27b-it", GatedRepoError("403"))
     assert "gated" in msg.lower()
     assert "huggingface.co/google/medgemma-27b-it" in msg
     # ...and by a 403/401 in the message of a generic error.
-    msg2 = tk._describe_download_error(
+    msg2 = _download._describe_download_error(
         "medgemma-27b-it", RuntimeError("403 Client Error")
     )
     assert "huggingface.co/google/medgemma-27b-it" in msg2
     # A non-gated error is reported plainly, without the licence hint.
-    plain = tk._describe_download_error(
+    plain = _download._describe_download_error(
         "qwen3-coder-30b-a3b-instruct", ValueError("boom")
     )
     assert "gated" not in plain.lower()
@@ -580,7 +604,7 @@ def test_service_download_all_open_only_filters(monkeypatch):
         seen["models"] = models
         return {m: None for m in (models or [])}
 
-    monkeypatch.setattr(tk, "download_all_tokenizers", fake_download_all)
+    monkeypatch.setattr(_service, "download_all_tokenizers", fake_download_all)
     svc = TokenizerService(_FakeModels(entries))
     svc.download_all(open_only=True)
     assert seen["models"] == ["openai-gpt-oss-120b"]  # gpt-5 (no repo) excluded
@@ -609,7 +633,7 @@ class _StubTiktoken:
 
 
 def test_count_tiktoken_tokens_uses_model_encoding_lookup(monkeypatch):
-    monkeypatch.setattr(tk, "_require", lambda name: _StubTiktoken())
+    monkeypatch.setattr(_counting, "_require", lambda name: _StubTiktoken())
     # known model -> its mapped encoding; count is len(text) per the stub
     assert tk.count_tiktoken_tokens("abcd", model="gpt-5") == 4
     # explicit encoding overrides
@@ -666,7 +690,7 @@ def test_load_hf_token_from_saia_env_file(monkeypatch, tmp_path):
     home.mkdir()
     (home / ".saia_env").write_text("HF_TOKEN=hf_fromfile\n", encoding="utf-8")
     monkeypatch.chdir(cwd)
-    monkeypatch.setattr(tk.Path, "home", classmethod(lambda cls: home))
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: home))
     assert tk.load_hf_token() == "hf_fromfile"
 
 
@@ -682,7 +706,7 @@ def test_load_hf_token_none_when_absent(monkeypatch, tmp_path):
     empty = tmp_path / "empty"
     empty.mkdir()
     monkeypatch.chdir(empty)
-    monkeypatch.setattr(tk.Path, "home", classmethod(lambda cls: empty))
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: empty))
     assert tk.load_hf_token() is None
 
 
@@ -724,7 +748,7 @@ def test_token_distribution_counts_images_via_estimator(tmp_path, monkeypatch):
     _make_corpus(tmp_path)
     tok = FakeTokenizer()
     # Deterministic image estimate without depending on Pillow.
-    monkeypatch.setattr(tk, "_estimate_image_tokens", lambda path, patch: 42)
+    monkeypatch.setattr(_corpus, "_estimate_image_tokens", lambda path, patch: 42)
     dist = tk.token_distribution(tmp_path, tokenizer=tok, count_images=True)
     assert dist.by_kind()["image"] == 1
     img = next(f for f in dist.files if f.kind == "image")
@@ -736,7 +760,7 @@ def test_token_distribution_leaves_uncounted_images_out(tmp_path, monkeypatch):
     # A 0 for an image nobody could measure would drag every statistic down.
     (tmp_path / "a.txt").write_text("one two three", encoding="utf-8")
     (tmp_path / "pic.png").write_bytes(b"not a real image")
-    monkeypatch.setattr(tk, "_estimate_image_tokens", lambda path, patch: None)
+    monkeypatch.setattr(_corpus, "_estimate_image_tokens", lambda path, patch: None)
     dist = tk.token_distribution(tmp_path, tokenizer=FakeTokenizer())
     assert dist.stats()["files"] == 1
     assert dist.stats()["min"] > 0

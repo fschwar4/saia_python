@@ -25,7 +25,7 @@ Repository Layout
    │   ├── arcana.py                 # ArcanaService — RAG / knowledge bases
    │   ├── arcana_references.py      # ARCANA reference-citation parser
    │   ├── models.py                 # ModelsService — list available models
-   │   ├── tokenizer.py              # Tokenizers — download, chat-template token counting
+   │   ├── tokenizer/                # Tokenizers — download, token counting, corpus statistics
    │   ├── documents.py              # DocumentService — Docling conversion
    │   ├── openai_compat.py          # OpenAI SDK compatibility layer
    │   ├── auth.py                   # Credential and config discovery

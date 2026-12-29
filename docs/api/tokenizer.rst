@@ -68,3 +68,34 @@ API
 .. automodule:: saia_python.tokenizer
    :members:
    :member-order: bysource
+
+.. autodoc finds no comment for a constant that is defined in a submodule
+
+.. data:: GWDG_MODEL_REPOS
+   :type: dict[str, str]
+
+   Mapping of GWDG API model id → Hugging Face ``org/name`` repository.
+
+.. data:: OPENAI_TIKTOKEN_ENCODINGS
+   :type: dict[str, str]
+
+   Best-effort ``tiktoken`` encoding for the externally hosted OpenAI models,
+   which have no downloadable tokenizer. Used by
+   :func:`~saia_python.tokenizer.count_tiktoken_tokens`.
+
+.. data:: DEFAULT_TOKENIZER_DIR
+   :type: pathlib.Path
+
+   Default directory for downloaded tokenizers (``~/saia_python/tokenizers/``).
+
+.. data:: DEFAULT_TEXT_EXTENSIONS
+   :type: frozenset[str]
+
+   File suffixes treated as UTF-8 text by
+   :func:`~saia_python.tokenizer.token_distribution`.
+
+.. data:: DEFAULT_IMAGE_EXTENSIONS
+   :type: frozenset[str]
+
+   File suffixes treated as images by
+   :func:`~saia_python.tokenizer.token_distribution`.
