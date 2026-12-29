@@ -5,6 +5,14 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- **Links to GWDG's documentation.** It moved to `docs.ai.gwdg.de`, and the old
+  addresses only led to an overview page (seen 2026-12-29). The README, the docs
+  and the `saia_python.tokenizer` docstring now link to the new pages.
+
 ## [0.12.0] — 2026-12-29
 
 ### Deprecated

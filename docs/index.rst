@@ -1,7 +1,7 @@
 SAIA Python Wrapper
 ===================
 
-A Python wrapper for the `GWDG SAIA platform <https://docs.hpc.gwdg.de/services/ai-services/saia/index.html>`_ REST API,
+A Python wrapper for the `GWDG SAIA platform <https://docs.ai.gwdg.de/en/services/saia/index.html>`_ REST API,
 providing object-oriented and functional interfaces to Chat AI and SAIA's other
 text-generation routes, Voice AI, ARCANA (RAG), and document conversion services.
 
@@ -49,15 +49,15 @@ text-generation routes, Voice AI, ARCANA (RAG), and document conversion services
 Wrapped Services
 ----------------
 
-- `Chat AI <https://docs.hpc.gwdg.de/services/ai-services/chat-ai/index.html>`_ — chat completions with streaming, tool calling, public MCP servers, and structured output (Pydantic)
-- `Completions <https://docs.hpc.gwdg.de/services/ai-services/saia/index.html>`_ — raw-text completion on ``/completions``: the model continues a prompt, without a chat template
+- `Chat AI <https://docs.ai.gwdg.de/en/services/chat-ai/index.html>`_ — chat completions with streaming, tool calling, public MCP servers, and structured output (Pydantic)
+- `Completions <https://docs.ai.gwdg.de/en/services/saia/technical/api/basics/index.html>`_ — raw-text completion on ``/completions``: the model continues a prompt, without a chat template
 - Responses API — OpenAI's Responses format on ``/responses``, stateless; not in GWDG's documentation (seen 2026-11-22), see :doc:`implementation`
 - Messages API — Anthropic's Messages format on ``/messages``, without the Anthropic SDK; not in GWDG's documentation (seen 2026-11-22), see :doc:`implementation`
-- `Voice AI <https://docs.hpc.gwdg.de/services/ai-services/voice-ai/index.html>`_ — audio transcription and translation (Whisper)
-- `ARCANA <https://docs.hpc.gwdg.de/services/ai-services/arcana/index.html>`_ — RAG: knowledge base management and retrieval-augmented chat; **switched off by GWDG in the second quarter of 2027**, see :doc:`arcana_switch_off`
-- `Documents (Docling) <https://docs.hpc.gwdg.de/services/ai-services/saia/index.html>`_ — PDF and document conversion to Markdown, HTML, JSON
-- `Models <https://docs.hpc.gwdg.de/services/ai-services/saia/index.html>`_ — list available models and probe tool-calling support
-- `Rate Limits <https://docs.hpc.gwdg.de/services/ai-services/saia/index.html>`_ — inspect current quota and usage
+- `Voice AI <https://docs.ai.gwdg.de/en/services/voice-ai/index.html>`_ — audio transcription and translation (Whisper)
+- `ARCANA <https://docs.ai.gwdg.de/en/services/saia/technical/arcana-api/index.html>`_ — RAG: knowledge base management and retrieval-augmented chat; **switched off by GWDG in the second quarter of 2027**, see :doc:`arcana_switch_off`
+- `Documents (Docling) <https://docs.ai.gwdg.de/en/services/saia/technical/api/documents/index.html>`_ — PDF and document conversion to Markdown, HTML, JSON
+- `Models <https://docs.ai.gwdg.de/en/services/saia/technical/api/basics/index.html>`_ — list available models and probe tool-calling support
+- `Rate Limits <https://docs.ai.gwdg.de/en/services/saia/administration/rate-limits/index.html>`_ — inspect current quota and usage
 
 
 Minimal example

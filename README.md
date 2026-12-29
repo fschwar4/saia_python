@@ -7,7 +7,7 @@
 [![Docs](https://img.shields.io/badge/docs-online-blue.svg)](https://fschwar4.github.io/saia_python/)
 [![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.20480724.svg)](https://doi.org/10.5281/zenodo.20480724)
 
-A Python wrapper for the [GWDG SAIA (Scalable AI Accelerator) platform](https://docs.hpc.gwdg.de/services/ai-services/saia/index.html) REST API.
+A Python wrapper for the [GWDG SAIA (Scalable AI Accelerator) platform](https://docs.ai.gwdg.de/en/services/saia/index.html) REST API.
 
 SAIA provides self-hosted, OpenAI-compatible AI services at GWDG, including chat completions, voice transcription/translation, document conversion, and RAG (ARCANA). This library wraps the REST API so you can use it from Python — both as an object-oriented client and as standalone functions.
 
@@ -132,16 +132,16 @@ remain synchronous on `SAIAClient` — see
 
 | Service | Description | GWDG Docs |
 |---------|-------------|-----------|
-| **Chat AI** | Chat completions with streaming, tool calling, public MCP servers, and structured output (Pydantic) | [Chat AI](https://docs.hpc.gwdg.de/services/ai-services/chat-ai/index.html) |
-| **Completions** | Raw-text completion on `/completions`: the model continues a prompt, without a chat template | [SAIA API](https://docs.hpc.gwdg.de/services/ai-services/saia/index.html) |
+| **Chat AI** | Chat completions with streaming, tool calling, public MCP servers, and structured output (Pydantic) | [Chat AI](https://docs.ai.gwdg.de/en/services/chat-ai/index.html) |
+| **Completions** | Raw-text completion on `/completions`: the model continues a prompt, without a chat template | [API basics](https://docs.ai.gwdg.de/en/services/saia/technical/api/basics/index.html) |
 | **Responses API** | OpenAI's Responses format on `/responses`, stateless | not listed (seen 2026-11-22) |
 | **Messages API** | Anthropic's Messages format on `/messages`, without the Anthropic SDK | not listed (seen 2026-11-22) |
-| **Voice AI** | Audio transcription and translation (Whisper) | [Voice AI](https://docs.hpc.gwdg.de/services/ai-services/voice-ai/index.html) |
-| **ARCANA** | RAG — knowledge base management and retrieval-augmented chat | [ARCANA](https://docs.hpc.gwdg.de/services/ai-services/arcana/index.html) |
-| **Documents** | PDF/document conversion via Docling | [SAIA API](https://docs.hpc.gwdg.de/services/ai-services/saia/index.html) |
-| **Models** | List available models, probe tool-calling support | [SAIA API](https://docs.hpc.gwdg.de/services/ai-services/saia/index.html) |
-| **Tokenizers** | Download model tokenizers; count chat-template tokens, special-token overhead, and subword fertility (opt-in `[tokenizer]` extra) | [Chat AI Models](https://docs.hpc.gwdg.de/services/ai-services/chat-ai/models/index.html) |
-| **Rate Limits** | Inspect current quota and usage | [SAIA API](https://docs.hpc.gwdg.de/services/ai-services/saia/index.html) |
+| **Voice AI** | Audio transcription and translation (Whisper) | [Voice AI](https://docs.ai.gwdg.de/en/services/voice-ai/index.html) |
+| **ARCANA** | RAG — knowledge base management and retrieval-augmented chat | [Arcana API](https://docs.ai.gwdg.de/en/services/saia/technical/arcana-api/index.html) |
+| **Documents** | PDF/document conversion via Docling | [Convert documents](https://docs.ai.gwdg.de/en/services/saia/technical/api/documents/index.html) |
+| **Models** | List available models, probe tool-calling support | [API basics](https://docs.ai.gwdg.de/en/services/saia/technical/api/basics/index.html) |
+| **Tokenizers** | Download model tokenizers; count chat-template tokens, special-token overhead, and subword fertility (opt-in `[tokenizer]` extra) | [Chat AI Models](https://docs.ai.gwdg.de/en/services/chat-ai/usage/models/index.html) |
+| **Rate Limits** | Inspect current quota and usage | [Rate limits](https://docs.ai.gwdg.de/en/services/saia/administration/rate-limits/index.html) |
 
 ## Repository Structure
 

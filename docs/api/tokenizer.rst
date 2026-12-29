@@ -13,7 +13,7 @@ The ``GET /models`` listing does **not** carry a repository link — its per-mod
 payload is ``id`` / ``name`` / ``input`` / ``output`` / ``owned_by`` /
 ``created`` / ``demand`` / ``status`` only. The mapping from a GWDG model id to
 its upstream Hugging Face tokenizer is published only in the human-readable
-`model catalogue <https://docs.hpc.gwdg.de/services/ai-services/chat-ai/models/index.html>`_,
+`model catalogue <https://docs.ai.gwdg.de/en/services/chat-ai/usage/models/index.html>`_,
 so it is captured here in :data:`~saia_python.tokenizer.GWDG_MODEL_REPOS`.
 :meth:`~saia_python.tokenizer.TokenizerService.available_repos` annotates the
 *live* model list from that catalogue (proprietary external models, which have no

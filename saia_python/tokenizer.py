@@ -6,7 +6,7 @@ payload carries ``id``, ``name``, ``input``/``output`` modalities, ``status``
 and ``demand``, but no repository link. The mapping from a GWDG model id to its
 upstream Hugging Face repository is only published, in human-readable form, in
 the model catalogue at
-https://docs.hpc.gwdg.de/services/ai-services/chat-ai/models/index.html .
+https://docs.ai.gwdg.de/en/services/chat-ai/usage/models/index.html .
 
 This module captures that mapping (:data:`GWDG_MODEL_REPOS`) and builds the
 tooling on top of it:
