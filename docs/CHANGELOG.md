@@ -12,6 +12,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Tests that keep credentials out of the output.** The offline tests no longer
   see the developer's key files and environment, and a failing live check prints
   `<redacted>` instead of the API key or a part of it.
+- **Tests that send the same input through the sync and the async side**
+  (`tests/test_sync_async_parity.py`).
+
+### Changed
+
+- **The sync and the async side share the rules they used to hold twice:** reading
+  the `GET /models` payload and its model ids, the `get_rate_limits()` probe, and
+  the services' setup and generation call. No public signature changed. Where the
+  two differed, both now do the more robust thing:
+  - `models.list()` returns `[]` for a payload that holds no models, such as an
+    error object sent with HTTP 200 or `{"data": null}`, and a list of one for a
+    single model without the `data` envelope.
+  - `models.list_ids()` skips entries that are not objects and ids that are not
+    strings; the sync method raised `AttributeError` or returned them.
+  - `get_rate_limits()` picks its probe model by the same id keys as
+    `models.list_ids()`.
+  - The async `arcana.get()` sends a `/` in the name as `%2F` and refuses `""`,
+    `"."` and `".."`, as the sync one does.
+  - The sync `arcana.version()` accepts a version sent as a bare string.
 
 ### Fixed
 

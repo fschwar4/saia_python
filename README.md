@@ -169,6 +169,8 @@ saia-python/
 │   ├── exceptions.py             # SAIAError hierarchy + raise_for_status
 │   ├── _http.py                  # Shared transport: retry policy, post_generation
 │   ├── _payloads.py              # Request-body builders, shared sync/async
+│   ├── _rate_limit_probe.py      # get_rate_limits() rules, shared sync/async
+│   ├── _service.py               # Base of the sync services
 │   ├── _streaming.py             # Shared SSE iterator
 │   ├── _async_http.py            # Async transport (httpx)
 │   ├── _async_streaming.py       # Async SSE stream (httpx)

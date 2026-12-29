@@ -73,7 +73,7 @@ def test_get_rate_limits_without_headers_picks_the_model_again():
     client = _client(fake)
     info = asyncio.run(client.get_rate_limits())
     assert info.limit_10s is None
-    assert client._probe_model is None
+    assert client._rate_limit_probe.picked is None
 
 
 def test_get_rate_limits_raises_on_401():

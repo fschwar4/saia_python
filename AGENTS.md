@@ -22,6 +22,11 @@ in only via the optional `[async]` extra.
 - **Package:** `saia_python/` (services: `chat`, `completions`,
   `responses_api`, `messages`, `arcana`, `documents`, `models`, `voice`; plus
   `openai_compat`, `rate_limits`, `auth`; `client.py` is the entry point). Async twins live in `aio.py` + `_async_*.py`.
+  A rule both sides need lives once, in a helper without I/O that both call
+  (`_payloads.py`, `_rate_limit_probe.py`, the functions in `models.py`);
+  `tests/test_sync_async_parity.py` runs the same input through both. The
+  services inherit setup and transport call from `Service` (`_service.py`) and
+  `_AsyncService` (`aio.py`).
   Routes that generate text share one transport (`_http.post_generation`, async
   `_async_http.apost_generation`) and build their bodies in `_payloads.py`.
   Their calls are named `.create()`, as in the vendor SDKs; chat's is

@@ -6,17 +6,15 @@ helpers that read results (:func:`~saia_python.text_of` and friends).
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
-from ._http import RetryPolicy, coerce_retry, post_generation, resolve_retry
+from ._http import RetryPolicy
 from ._payloads import build_response_body
+from ._service import Service
 from ._streaming import SSEStream
 
-if TYPE_CHECKING:
-    import requests
 
-
-class ResponsesService:
+class ResponsesService(Service):
     """Access the ``/responses`` endpoint (OpenAI's Responses API format).
 
     Note:
@@ -42,17 +40,6 @@ class ResponsesService:
         retry: The service's rate-limit :class:`~saia_python.RetryPolicy`
             (``None`` gives the defaults, ``False`` disables retry).
     """
-
-    def __init__(
-        self,
-        session: requests.Session,
-        base_url: str,
-        *,
-        retry: RetryPolicy | bool | None = None,
-    ):
-        self._session = session
-        self._base_url = base_url
-        self._retry = coerce_retry(retry)
 
     def create(
         self,
@@ -123,13 +110,4 @@ class ResponsesService:
             top_p=top_p,
             **kwargs,
         )
-        return post_generation(
-            self._session,
-            f"{self._base_url}/responses",
-            body,
-            stream=stream,
-            policy=resolve_retry(self._retry, retry),
-        )
-
-    def __repr__(self) -> str:
-        return f"ResponsesService(base_url={self._base_url!r})"
+        return self._generate("/responses", body, stream=stream, retry=retry)

@@ -4,16 +4,32 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from functools import cached_property
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any, TypeVar, cast
 
-from ._http import RetryPolicy, coerce_retry, post_generation, resolve_retry
+from ._http import RetryPolicy
 from ._payloads import apply_mcp_servers, build_chat_body
+from ._service import Service
 from ._streaming import SSEStream
 from .arcana_references import drop_empty_references
 from .structured import ModelT, parse_structured, response_format_for
 
-if TYPE_CHECKING:
-    import requests
+#: The route of the chat completions, for the sync and the async service.
+CHAT_ROUTE = "/chat/completions"
+
+_Result = TypeVar("_Result")
+
+
+def finish_chat_result(result: _Result, mcp_servers: Sequence[str] | None) -> _Result:
+    """Tidy what ``/chat/completions`` answered, sync and async alike.
+
+    A non-streamed answer to a request with ``mcp_servers`` loses its empty
+    ``References:`` block (see
+    :func:`~saia_python.arcana_references.drop_empty_references`). A stream
+    carries none, and other answers are returned as they are.
+    """
+    if mcp_servers and isinstance(result, dict):
+        drop_empty_references(result)
+    return result
 
 
 class ChatCompletions:
@@ -84,7 +100,6 @@ class ChatCompletions:
             ValueError: ``mcp_servers`` comes with function ``tools`` or a
                 ``response_format``.
         """
-        service = self._service
         body, headers = apply_mcp_servers(
             build_chat_body(
                 model,
@@ -96,17 +111,10 @@ class ChatCompletions:
             ),
             mcp_servers,
         )
-        result = post_generation(
-            service._session,
-            f"{service._base_url}/chat/completions",
-            body,
-            headers=headers,
-            stream=stream,
-            policy=resolve_retry(service._retry, retry),
+        result = self._service._generate(
+            CHAT_ROUTE, body, headers=headers, stream=stream, retry=retry
         )
-        if mcp_servers and isinstance(result, dict):
-            drop_empty_references(result)
-        return result
+        return finish_chat_result(result, mcp_servers)
 
     # Calling the object is the same as create. Type checkers see create's
     # signature; at runtime create is looked up on each call, so a test that
@@ -122,7 +130,7 @@ class ChatCompletions:
         return f"ChatCompletions(base_url={self._service._base_url!r})"
 
 
-class ChatService:
+class ChatService(Service):
     """Access the ``/chat/completions`` endpoint.
 
     Send a chat completion with ``completions.create(...)`` (see
@@ -135,17 +143,6 @@ class ChatService:
         retry: The service's rate-limit :class:`~saia_python.RetryPolicy`
             (``None`` gives the defaults, ``False`` disables retry).
     """
-
-    def __init__(
-        self,
-        session: requests.Session,
-        base_url: str,
-        *,
-        retry: RetryPolicy | bool | None = None,
-    ):
-        self._session = session
-        self._base_url = base_url
-        self._retry = coerce_retry(retry)
 
     @cached_property
     def completions(self) -> ChatCompletions:
@@ -218,6 +215,3 @@ class ChatService:
             **kwargs,
         )
         return parse_structured(cast(dict, response), response_model)
-
-    def __repr__(self):
-        return f"ChatService(base_url={self._base_url!r})"

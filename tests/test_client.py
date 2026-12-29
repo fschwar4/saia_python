@@ -12,6 +12,7 @@ from unittest.mock import MagicMock
 import pytest
 
 from saia_python import RateLimitInfo, SAIAClient
+from saia_python._rate_limit_probe import RateLimitProbe
 from saia_python.exceptions import AuthenticationError
 
 from ._rate_limit_headers import CURRENT_OK, LEGACY_OK
@@ -25,7 +26,9 @@ def _make_client() -> SAIAClient:
     client._session = MagicMock()
     client._timeout = (10.0, 60.0)
     client._models = None
-    client._probe_model = None
+    client._rate_limit_probe = RateLimitProbe(
+        client._base_url, logging.getLogger("saia_python.client")
+    )
     return client
 
 
@@ -95,7 +98,7 @@ def test_missing_headers_warn_and_pick_the_model_again(caplog):
         info = client.get_rate_limits()
     assert info == RateLimitInfo()
     assert "carried no rate-limit headers" in caplog.text
-    assert client._probe_model is None
+    assert client._rate_limit_probe.picked is None
 
 
 def test_no_model_to_probe_with_returns_empty_limits(caplog):

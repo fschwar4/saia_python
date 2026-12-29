@@ -2,7 +2,15 @@
 
 from unittest.mock import MagicMock
 
-from saia_python.models import ModelsService, probe_model_id
+import pytest
+
+from saia_python.models import (
+    ModelsService,
+    model_id_of,
+    model_ids_of,
+    models_from_payload,
+    probe_model_id,
+)
 
 _ENVELOPE = {
     "object": "list",
@@ -65,6 +73,62 @@ def test_configured_timeout_is_forwarded():
     assert session.get.call_args.kwargs["timeout"] == (3.0, 9.0)
 
 
+class TestModelIdOf:
+    """model_id_of is the one rule for which key of an entry holds the id."""
+
+    @pytest.mark.parametrize(
+        "key", ["id", "modelId", "model_id", "model", "name", "model_name"]
+    )
+    def test_reads_every_known_key(self, key):
+        assert model_id_of({key: "m"}) == "m"
+
+    def test_id_wins_over_the_other_keys(self):
+        assert model_id_of({"name": "display", "id": "m"}) == "m"
+
+    @pytest.mark.parametrize("entry", ["junk", None, 7, {}, {"id": ""}, {"id": 7}])
+    def test_entries_that_name_no_model(self, entry):
+        assert model_id_of(entry) is None
+
+
+class TestModelsFromPayload:
+    """models_from_payload is the rule behind list(), sync and async."""
+
+    def test_unwraps_the_envelope(self):
+        assert models_from_payload(_ENVELOPE) == _ENVELOPE["data"]
+
+    def test_keeps_a_bare_list(self):
+        bare = [{"id": "m1"}]
+        assert models_from_payload(bare) is bare
+
+    def test_wraps_a_single_model(self):
+        assert models_from_payload({"id": "m1"}) == [{"id": "m1"}]
+
+    @pytest.mark.parametrize(
+        "payload",
+        [
+            {"error": {"message": "upstream down"}},  # an error object with HTTP 200
+            {"data": None},
+            {"data": "m1", "id": "not-a-model"},
+            {},
+            None,
+            "m1",
+        ],
+    )
+    def test_anything_else_lists_no_models(self, payload):
+        assert models_from_payload(payload) == []
+
+
+class TestModelIdsOf:
+    """model_ids_of is the rule behind list_ids(), sync and async."""
+
+    def test_deduplicates_in_first_seen_order(self):
+        models = [{"id": "b"}, {"id": "a"}, {"modelId": "b"}, {"name": "c"}]
+        assert model_ids_of(models) == ["b", "a", "c"]
+
+    def test_skips_entries_that_name_no_model(self):
+        assert model_ids_of(["junk", None, {"id": 7}, {}, {"id": "m"}]) == ["m"]
+
+
 class TestProbeModelId:
     """probe_model_id picks the model get_rate_limits() names in its probe."""
 
@@ -88,3 +152,7 @@ class TestProbeModelId:
 
     def test_empty_listing(self):
         assert probe_model_id([]) is None
+
+    def test_reads_the_same_id_keys_as_list_ids(self):
+        models = [{"modelId": "a"}, {"model_name": "b"}]
+        assert probe_model_id(models) == model_ids_of(models)[0] == "a"

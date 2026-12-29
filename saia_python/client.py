@@ -7,16 +7,16 @@ import logging
 import requests as _requests
 
 from ._http import DEFAULT_TIMEOUT, RetryPolicy, coerce_retry
+from ._rate_limit_probe import RateLimitProbe
 from ._util import health_report
 from .arcana import ArcanaService
 from .auth import resolve_credentials
 from .chat import ChatService
 from .completions import CompletionsService
 from .documents import DocumentService
-from .exceptions import raise_for_status
 from .messages import MessagesService
-from .models import ModelsService, probe_model_id
-from .rate_limits import RateLimitInfo, parse_rate_limits
+from .models import ModelsService
+from .rate_limits import RateLimitInfo
 from .responses_api import ResponsesService
 from .tokenizer import TokenizerService
 from .voice import VoiceService
@@ -96,8 +96,7 @@ class SAIAClient:
         self._tokenizers: TokenizerService | None = None
         self._openai = None
         self._openai_async = None
-        # The model get_rate_limits() probes with, once looked up.
-        self._probe_model: str | None = None
+        self._rate_limit_probe = RateLimitProbe(self._base_url, log)
 
     @property
     def chat(self) -> ChatService:
@@ -248,36 +247,14 @@ class SAIAClient:
                 400) are tolerated since they still carry the headers.
             APIError: If ``model`` is omitted and ``GET /models`` fails.
         """
-        probe_model = model
-        if probe_model is None:
-            if self._probe_model is None:
-                self._probe_model = probe_model_id(self.models.list())
-            probe_model = self._probe_model
-        if probe_model is None:
-            log.warning("get_rate_limits: GET /models listed no model to probe with")
+        probe = self._rate_limit_probe
+        if probe.needs_models(model):
+            probe.pick(self.models.list())
+        body = probe.body(model)
+        if body is None:
             return RateLimitInfo()
-        resp = self._session.post(
-            f"{self._base_url}/chat/completions",
-            json={"model": probe_model},
-            timeout=self._timeout,
-        )
-        if resp.status_code in (401, 403):
-            # The probe is *expected* to 400 (no messages) but still carries
-            # rate-limit headers. A 401/403 means the key is bad, so surface it
-            # instead of silently returning an empty RateLimitInfo.
-            raise_for_status(resp)
-        info = parse_rate_limits(resp.headers)
-        if info == RateLimitInfo():
-            if model is None:
-                # The picked model may have been retired: pick again next time.
-                self._probe_model = None
-            log.warning(
-                "get_rate_limits: the probe (HTTP %s, model %r) carried no "
-                "rate-limit headers",
-                resp.status_code,
-                probe_model,
-            )
-        return info
+        resp = self._session.post(probe.url, json=body, timeout=self._timeout)
+        return probe.read(resp, body, picked=model is None)
 
     def arcana_version(self) -> str:
         """Return the ARCANA API version string.

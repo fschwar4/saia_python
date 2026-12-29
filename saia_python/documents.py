@@ -6,13 +6,10 @@ import base64
 import json
 from dataclasses import dataclass, field
 from pathlib import Path, PureWindowsPath
-from typing import TYPE_CHECKING
 
-from ._http import RetryPolicy, coerce_retry, execute, resolve_retry
+from ._http import RetryPolicy, execute, resolve_retry
+from ._service import Service
 from .exceptions import raise_for_status
-
-if TYPE_CHECKING:
-    import requests
 
 # The Docling API returns each image's base64 payload under "image"; "data"
 # and "content" are accepted as fallbacks for robustness across API versions.
@@ -144,7 +141,7 @@ class ConversionResult:
         )
 
 
-class DocumentService:
+class DocumentService(Service):
     """Access the ``/documents/convert`` endpoint (Docling).
 
     Converts PDF and other document formats to markdown, HTML, JSON,
@@ -154,17 +151,6 @@ class DocumentService:
         session: A :class:`requests.Session` with auth headers configured.
         base_url: The SAIA API base URL.
     """
-
-    def __init__(
-        self,
-        session: requests.Session,
-        base_url: str,
-        *,
-        retry: RetryPolicy | bool | None = None,
-    ):
-        self._session = session
-        self._base_url = base_url
-        self._retry = coerce_retry(retry)
 
     def convert(
         self,
@@ -247,6 +233,3 @@ class DocumentService:
             The HTML content as a string.
         """
         return self.convert(file_path, response_type="html", **kwargs).content
-
-    def __repr__(self):
-        return f"DocumentService(base_url={self._base_url!r})"

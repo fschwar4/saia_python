@@ -33,6 +33,8 @@ Repository Layout
    │   ├── exceptions.py             # SAIAError hierarchy + raise_for_status
    │   ├── _http.py                  # Shared transport: retry policy, post_generation
    │   ├── _payloads.py              # Request-body builders, shared sync/async
+   │   ├── _rate_limit_probe.py      # get_rate_limits() rules, shared sync/async
+   │   ├── _service.py               # Base of the sync services
    │   ├── _streaming.py             # Shared SSE iterator
    │   ├── _async_http.py            # Async transport (httpx)
    │   ├── _async_streaming.py       # Async SSE stream (httpx)
@@ -67,6 +69,12 @@ The package follows a four-layer architecture:
 - ``_payloads.py`` — pure request-body builders (``build_chat_body``,
   ``build_completion_body``, ``build_response_body``, ``build_message_body``)
   and the ARCANA fields, shared by the sync and async services.
+- ``_rate_limit_probe.py`` — what ``get_rate_limits()`` decides (which model
+  the probe names, how its answer is read), without the I/O; both clients
+  drive it.
+- ``_service.py`` — ``Service``, the base of the sync services: the session,
+  base URL and retry policy they are built with, and the one call that posts
+  to a generating route. ``_AsyncService`` in ``aio.py`` is its async twin.
 - ``_streaming.py`` — SSE (Server-Sent Events) line parser, shared by every
   service that streams.
 - ``rate_limits.py`` — parses the rate-limit response headers (both schemes

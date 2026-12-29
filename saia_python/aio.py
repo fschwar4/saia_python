@@ -59,12 +59,14 @@ from ._payloads import (
     build_response_body,
     with_arcana_fields,
 )
+from ._rate_limit_probe import RateLimitProbe
 from ._util import health_report, warn_arcana_switch_off
-from .arcana_references import drop_empty_references
+from .arcana import _path_segment, _version_of, extract_arcana_name
 from .auth import resolve_credentials
+from .chat import CHAT_ROUTE, finish_chat_result
 from .exceptions import raise_for_status
-from .models import probe_model_id
-from .rate_limits import RateLimitInfo, parse_rate_limits
+from .models import model_ids_of, models_from_payload
+from .rate_limits import RateLimitInfo
 from .structured import ModelT, parse_structured, response_format_for
 
 if TYPE_CHECKING:
@@ -110,6 +112,53 @@ def _require_httpx() -> Any:
     return httpx
 
 
+class _AsyncService:
+    """Base of the async services: the twin of :class:`saia_python._service.Service`.
+
+    Args:
+        client: An ``httpx.AsyncClient`` with auth headers configured.
+        base_url: The SAIA API base URL.
+        retry: The service's rate-limit :class:`~saia_python.RetryPolicy`
+            (``None`` gives the defaults, ``False`` disables retry).
+    """
+
+    def __init__(
+        self,
+        client: httpx.AsyncClient,
+        base_url: str,
+        *,
+        retry: RetryPolicy | bool | None = None,
+    ):
+        self._client = client
+        self._base_url = base_url
+        self._retry = coerce_retry(retry)
+
+    async def _generate(
+        self,
+        route: str,
+        body: dict,
+        *,
+        stream: bool,
+        retry: RetryPolicy | bool | None,
+        headers: dict | None = None,
+    ) -> dict | AsyncSSEStream:
+        """POST ``body`` to a generating ``route`` (e.g. ``"/completions"``).
+
+        ``retry`` is the per-call override of the service's policy.
+        """
+        return await apost_generation(
+            self._client,
+            f"{self._base_url}{route}",
+            body,
+            headers=headers,
+            stream=stream,
+            policy=resolve_retry(self._retry, retry),
+        )
+
+    def __repr__(self) -> str:
+        return f"{type(self).__name__}(base_url={self._base_url!r})"
+
+
 class AsyncChatCompletions:
     """Async ``client.chat.completions``: send chat completions with :meth:`create`.
 
@@ -145,7 +194,6 @@ class AsyncChatCompletions:
         informative :class:`~saia_python.RateLimitError`). ``mcp_servers`` lets
         the model call public MCP servers, as in the sync method.
         """
-        service = self._service
         body, headers = apply_mcp_servers(
             build_chat_body(
                 model,
@@ -157,17 +205,10 @@ class AsyncChatCompletions:
             ),
             mcp_servers,
         )
-        result = await apost_generation(
-            service._client,
-            f"{service._base_url}/chat/completions",
-            body,
-            headers=headers,
-            stream=stream,
-            policy=resolve_retry(service._retry, retry),
+        result = await self._service._generate(
+            CHAT_ROUTE, body, headers=headers, stream=stream, retry=retry
         )
-        if mcp_servers and isinstance(result, dict):
-            drop_empty_references(result)
-        return result
+        return finish_chat_result(result, mcp_servers)
 
     # As in ChatCompletions: type checkers see create's signature, and at
     # runtime create is looked up on each call. The call returns create's
@@ -183,19 +224,8 @@ class AsyncChatCompletions:
         return f"AsyncChatCompletions(base_url={self._service._base_url!r})"
 
 
-class AsyncChatService:
+class AsyncChatService(_AsyncService):
     """Async access to ``/chat/completions`` (the twin of :class:`~saia_python.chat.ChatService`)."""
-
-    def __init__(
-        self,
-        client: httpx.AsyncClient,
-        base_url: str,
-        *,
-        retry: RetryPolicy | bool | None = None,
-    ):
-        self._client = client
-        self._base_url = base_url
-        self._retry = coerce_retry(retry)
 
     @cached_property
     def completions(self) -> AsyncChatCompletions:
@@ -239,23 +269,9 @@ class AsyncChatService:
         )
         return parse_structured(cast(dict, response), response_model)
 
-    def __repr__(self) -> str:
-        return f"AsyncChatService(base_url={self._base_url!r})"
 
-
-class AsyncCompletionsService:
+class AsyncCompletionsService(_AsyncService):
     """Async access to ``/completions`` (the twin of :class:`~saia_python.completions.CompletionsService`)."""
-
-    def __init__(
-        self,
-        client: httpx.AsyncClient,
-        base_url: str,
-        *,
-        retry: RetryPolicy | bool | None = None,
-    ):
-        self._client = client
-        self._base_url = base_url
-        self._retry = coerce_retry(retry)
 
     async def create(
         self,
@@ -285,35 +301,15 @@ class AsyncCompletionsService:
             top_p=top_p,
             **kwargs,
         )
-        return await apost_generation(
-            self._client,
-            f"{self._base_url}/completions",
-            body,
-            stream=stream,
-            policy=resolve_retry(self._retry, retry),
-        )
-
-    def __repr__(self) -> str:
-        return f"AsyncCompletionsService(base_url={self._base_url!r})"
+        return await self._generate("/completions", body, stream=stream, retry=retry)
 
 
-class AsyncResponsesService:
+class AsyncResponsesService(_AsyncService):
     """Async access to ``/responses`` (the twin of :class:`~saia_python.responses_api.ResponsesService`).
 
     As of 2026-11-20, GWDG's documentation does not list the route; the sync
     class says what SAIA supports there.
     """
-
-    def __init__(
-        self,
-        client: httpx.AsyncClient,
-        base_url: str,
-        *,
-        retry: RetryPolicy | bool | None = None,
-    ):
-        self._client = client
-        self._base_url = base_url
-        self._retry = coerce_retry(retry)
 
     async def create(
         self,
@@ -344,35 +340,15 @@ class AsyncResponsesService:
             top_p=top_p,
             **kwargs,
         )
-        return await apost_generation(
-            self._client,
-            f"{self._base_url}/responses",
-            body,
-            stream=stream,
-            policy=resolve_retry(self._retry, retry),
-        )
-
-    def __repr__(self) -> str:
-        return f"AsyncResponsesService(base_url={self._base_url!r})"
+        return await self._generate("/responses", body, stream=stream, retry=retry)
 
 
-class AsyncMessagesService:
+class AsyncMessagesService(_AsyncService):
     """Async access to ``/messages`` (the twin of :class:`~saia_python.messages.MessagesService`).
 
     As of 2026-11-22, GWDG's documentation does not list the route; the sync
     class says what SAIA supports there.
     """
-
-    def __init__(
-        self,
-        client: httpx.AsyncClient,
-        base_url: str,
-        *,
-        retry: RetryPolicy | bool | None = None,
-    ):
-        self._client = client
-        self._base_url = base_url
-        self._retry = coerce_retry(retry)
 
     async def create(
         self,
@@ -403,19 +379,10 @@ class AsyncMessagesService:
             top_p=top_p,
             **kwargs,
         )
-        return await apost_generation(
-            self._client,
-            f"{self._base_url}/messages",
-            body,
-            stream=stream,
-            policy=resolve_retry(self._retry, retry),
-        )
-
-    def __repr__(self) -> str:
-        return f"AsyncMessagesService(base_url={self._base_url!r})"
+        return await self._generate("/messages", body, stream=stream, retry=retry)
 
 
-class AsyncArcanaService:
+class AsyncArcanaService(_AsyncService):
     """Async access to the ARCANA data plane + read-only control plane.
 
     Covers RAG :meth:`chat` (the point of the async layer) plus the cheap
@@ -439,12 +406,10 @@ class AsyncArcanaService:
         retry: RetryPolicy | bool | None = None,
     ):
         warn_arcana_switch_off()
-        self._client = client
-        self._base_url = base_url
+        super().__init__(client, base_url, retry=retry)
         self._arcana_base = f"{base_url}{_ARCANA_PATH}"
         self._api_key = api_key
         self._timeout = timeout
-        self._retry = coerce_retry(retry)
 
     def _headers(self, **extra: str) -> dict:
         # Control plane uses the raw key (no Bearer prefix), unlike chat().
@@ -493,13 +458,8 @@ class AsyncArcanaService:
             arcana_id,
         )
         headers = arcana_chat_headers(api_key or self._api_key, extra=extra_headers)
-        return await apost_generation(
-            self._client,
-            f"{self._base_url}/chat/completions",
-            body,
-            headers=headers,
-            stream=stream,
-            policy=resolve_retry(self._retry, retry),
+        return await self._generate(
+            CHAT_ROUTE, body, headers=headers, stream=stream, retry=retry
         )
 
     async def _get_json(
@@ -519,8 +479,7 @@ class AsyncArcanaService:
 
     async def version(self) -> str:
         """Return the ARCANA API version string."""
-        data = await self._get_json(f"{self._arcana_base}/version")
-        return data.get("version", "") if isinstance(data, dict) else str(data)
+        return _version_of(await self._get_json(f"{self._arcana_base}/version"))
 
     async def heartbeat(self) -> bool:
         """Return ``True`` if the ARCANA backend answers 204 (fast, no retry)."""
@@ -551,16 +510,14 @@ class AsyncArcanaService:
         return await self._get_json(f"{self._arcana_base}/arcana/")
 
     async def get(self, name: str) -> dict:
-        """Get one arcana by name (accepts ``owner/name`` or ``name``)."""
-        from urllib.parse import quote
+        """Get one arcana by name (accepts ``owner/name`` or ``name``).
 
-        from .arcana import extract_arcana_name
-
-        short = extract_arcana_name(name)
-        return await self._get_json(f"{self._arcana_base}/arcana/{quote(short)}")
-
-    def __repr__(self) -> str:
-        return f"AsyncArcanaService(base_url={self._base_url!r})"
+        Raises:
+            ValueError: If the name is empty, ``"."`` or ``".."``, as in the
+                sync :meth:`ArcanaService.get <saia_python.arcana.ArcanaService.get>`.
+        """
+        short = _path_segment(extract_arcana_name(name))
+        return await self._get_json(f"{self._arcana_base}/arcana/{short}")
 
 
 class AsyncModelsService:
@@ -588,10 +545,7 @@ class AsyncModelsService:
 
     async def list(self) -> list[dict]:
         """Return the list of model dicts (unwrapping the ``{"data": [...]}``)."""
-        payload = await self.list_raw()
-        if isinstance(payload, dict) and isinstance(payload.get("data"), list):
-            return payload["data"]
-        return payload if isinstance(payload, list) else []
+        return models_from_payload(await self.list_raw())
 
     async def list_ids(self) -> list[str]:
         """Return the model id strings, de-duplicated in first-seen order.
@@ -600,21 +554,7 @@ class AsyncModelsService:
         (``id`` / ``modelId`` / ``model_id`` / ``model`` / ``name`` /
         ``model_name``) so a non-OpenAI-shaped gateway payload still yields ids.
         """
-        seen: dict[str, None] = {}
-        for model in await self.list():
-            if not isinstance(model, dict):
-                continue
-            mid = (
-                model.get("id")
-                or model.get("modelId")
-                or model.get("model_id")
-                or model.get("model")
-                or model.get("name")
-                or model.get("model_name")
-            )
-            if isinstance(mid, str) and mid:
-                seen.setdefault(mid, None)
-        return list(seen)
+        return model_ids_of(await self.list())
 
     def __repr__(self) -> str:
         return f"AsyncModelsService(base_url={self._base_url!r})"
@@ -663,8 +603,7 @@ class AsyncSAIAClient:
         self._messages: AsyncMessagesService | None = None
         self._arcana: AsyncArcanaService | None = None
         self._models: AsyncModelsService | None = None
-        # The model get_rate_limits() probes with, once looked up.
-        self._probe_model: str | None = None
+        self._rate_limit_probe = RateLimitProbe(self._base_url, log)
 
     @property
     def chat(self) -> AsyncChatService:
@@ -728,33 +667,16 @@ class AsyncSAIAClient:
         model from ``GET /models``, looked up once per client. A 401/403 is
         surfaced as :class:`~saia_python.AuthenticationError`.
         """
-        probe_model = model
-        if probe_model is None:
-            if self._probe_model is None:
-                self._probe_model = probe_model_id(await self.models.list())
-            probe_model = self._probe_model
-        if probe_model is None:
-            log.warning("get_rate_limits: GET /models listed no model to probe with")
+        probe = self._rate_limit_probe
+        if probe.needs_models(model):
+            probe.pick(await self.models.list())
+        body = probe.body(model)
+        if body is None:
             return RateLimitInfo()
         resp = await self._client.post(
-            f"{self._base_url}/chat/completions",
-            json={"model": probe_model},
-            timeout=_CONTROL_PLANE_TIMEOUT,
+            probe.url, json=body, timeout=_CONTROL_PLANE_TIMEOUT
         )
-        if resp.status_code in (401, 403):
-            raise_for_status(resp)
-        info = parse_rate_limits(resp.headers)
-        if info == RateLimitInfo():
-            if model is None:
-                # The picked model may have been retired: pick again next time.
-                self._probe_model = None
-            log.warning(
-                "get_rate_limits: the probe (HTTP %s, model %r) carried no "
-                "rate-limit headers",
-                resp.status_code,
-                probe_model,
-            )
-        return info
+        return probe.read(resp, body, picked=model is None)
 
     async def arcana_version(self) -> str:
         """Return the ARCANA API version string."""

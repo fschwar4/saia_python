@@ -7,31 +7,21 @@ import threading
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from ._http import RetryPolicy, coerce_retry, execute, new_session_like, resolve_retry
+from ._http import RetryPolicy, execute, new_session_like, resolve_retry
+from ._service import Service
 from .exceptions import raise_for_status
 
 if TYPE_CHECKING:
     import requests
 
 
-class VoiceService:
+class VoiceService(Service):
     """Access the ``/audio/transcriptions`` and ``/audio/translations`` endpoints.
 
     Args:
         session: A :class:`requests.Session` with auth headers configured.
         base_url: The SAIA API base URL.
     """
-
-    def __init__(
-        self,
-        session: requests.Session,
-        base_url: str,
-        *,
-        retry: RetryPolicy | bool | None = None,
-    ):
-        self._session = session
-        self._base_url = base_url
-        self._retry = coerce_retry(retry)
 
     def transcribe(
         self,
@@ -189,6 +179,3 @@ class VoiceService:
 
         threading.Thread(target=_worker, daemon=True).start()
         return future
-
-    def __repr__(self):
-        return f"VoiceService(base_url={self._base_url!r})"

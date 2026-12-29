@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from typing import TYPE_CHECKING, Any
 
 from ._http import DEFAULT_TIMEOUT
@@ -10,6 +11,60 @@ from .exceptions import raise_for_status
 
 if TYPE_CHECKING:
     import requests
+
+
+#: The keys a listing entry may hold its model id under, in order of trust.
+#: ``id`` is the OpenAI shape; the others cover gateways that name it differently.
+_ID_KEYS = ("id", "modelId", "model_id", "model", "name", "model_name")
+
+
+def model_id_of(entry: object) -> str | None:
+    """Return the model id of one listing entry, or ``None`` if it names none.
+
+    The one rule for "which key holds the id" (see :data:`_ID_KEYS`), for the
+    sync and the async service and for :func:`probe_model_id`. An entry that is
+    not a dict, or whose id is not a non-empty string, names no model.
+    """
+    if not isinstance(entry, dict):
+        return None
+    for key in _ID_KEYS:
+        value = entry.get(key)
+        if value:
+            return value if isinstance(value, str) else None
+    return None
+
+
+def models_from_payload(payload: object) -> list[dict]:
+    """Unwrap a ``GET /models`` payload into the list of model dicts.
+
+    The rule behind :meth:`ModelsService.list` and its async twin: the
+    ``{"data": [...]}`` envelope gives its ``data``, a bare list is returned as
+    it is, and a single model dict (one that names an id) becomes a list of
+    one. Anything else, such as an error object sent with HTTP 200, lists no
+    models.
+    """
+    if isinstance(payload, list):
+        return payload
+    if isinstance(payload, dict):
+        if isinstance(payload.get("data"), list):
+            return payload["data"]
+        if "data" not in payload and model_id_of(payload) is not None:
+            return [payload]
+    return []
+
+
+def model_ids_of(models: Iterable[object]) -> list[str]:
+    """Return the model ids of a listing, de-duplicated in first-seen order.
+
+    The rule behind :meth:`ModelsService.list_ids` and its async twin. Entries
+    that name no model (see :func:`model_id_of`) are skipped.
+    """
+    seen: dict[str, None] = {}
+    for entry in models:
+        mid = model_id_of(entry)
+        if mid is not None:
+            seen.setdefault(mid, None)
+    return list(seen)
 
 
 def probe_model_id(models: list) -> str | None:
@@ -25,10 +80,8 @@ def probe_model_id(models: list) -> str | None:
     """
     first = None
     for entry in models:
-        if not isinstance(entry, dict):
-            continue
-        mid = entry.get("id") or entry.get("model") or entry.get("name")
-        if not isinstance(mid, str) or not mid:
+        mid = model_id_of(entry)
+        if mid is None:
             continue
         if first is None:
             first = mid
@@ -90,31 +143,11 @@ class ModelsService:
         Returns:
             A list of model dicts, each containing at least an ``"id"`` key.
         """
-        data = self.list_raw()
-        if isinstance(data, list):
-            return data
-        if isinstance(data, dict) and "data" in data:
-            return data["data"]
-        return [data]
+        return models_from_payload(self.list_raw())
 
     def list_ids(self) -> list[str]:
         """Return a deduplicated list of model ID strings."""
-        models = self.list()
-        seen = set()
-        ids = []
-        for m in models:
-            mid = (
-                m.get("id")
-                or m.get("modelId")
-                or m.get("model_id")
-                or m.get("model")
-                or m.get("name")
-                or m.get("model_name")
-            )
-            if mid and mid not in seen:
-                seen.add(mid)
-                ids.append(mid)
-        return ids
+        return model_ids_of(self.list())
 
     def list_tool_capable(self, *, verbose: bool = False) -> list[str]:
         """Identify models that support tool calling by probing each one.

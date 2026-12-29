@@ -63,6 +63,11 @@ def _path_segment(name: str) -> str:
     return quote(name, safe="")
 
 
+def _version_of(data: object) -> str:
+    """Read the version string out of what ``GET …/version`` answered."""
+    return data.get("version", "") if isinstance(data, dict) else str(data)
+
+
 def _require_unique_names(files: Iterable[Path]) -> None:
     """Refuse different local files that would share one name in the arcana.
 
@@ -301,7 +306,7 @@ class ArcanaService:
             "get", f"{self._arcana_base}/version", headers=self._headers()
         )
         raise_for_status(resp)
-        return resp.json().get("version", "")
+        return _version_of(resp.json())
 
     def heartbeat(self) -> bool:
         """Check whether the ARCANA service is alive.
