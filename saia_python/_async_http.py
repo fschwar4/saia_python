@@ -20,10 +20,16 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import Awaitable, Callable
-from enum import Enum
 from typing import TYPE_CHECKING, Any
 
-from ._http import RetryPolicy, Timeout, _plan, _with_jitter
+from ._http import (
+    CLIENT_TIMEOUT,
+    ClientTimeout,
+    RetryPolicy,
+    Timeout,
+    _plan,
+    _with_jitter,
+)
 from .exceptions import raise_for_status
 from .rate_limits import parse_rate_limits
 
@@ -76,18 +82,6 @@ async def aexecute(
         wait = _with_jitter(wait, policy)
         log.info("SAIA rate limit (429) — waiting %.1fs before retry %d", wait, attempt)
         await sleep(wait)
-
-
-class ClientTimeout(Enum):
-    """Says "use the timeout the client was built with"; ``None`` means none."""
-
-    USE = "client"
-
-    def __repr__(self) -> str:
-        return "<the client's timeout>"
-
-
-CLIENT_TIMEOUT = ClientTimeout.USE
 
 
 def timeout_kwargs(timeout: Timeout | ClientTimeout) -> dict:

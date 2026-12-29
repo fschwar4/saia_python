@@ -20,8 +20,15 @@ import logging
 from collections.abc import AsyncIterator
 from typing import TYPE_CHECKING, Any
 
-from ._async_http import CLIENT_TIMEOUT, AsyncSleep, ClientTimeout, timeout_kwargs
-from ._http import RetryPolicy, Timeout, _plan, _with_jitter
+from ._async_http import AsyncSleep, timeout_kwargs
+from ._http import (
+    CLIENT_TIMEOUT,
+    ClientTimeout,
+    RetryPolicy,
+    Timeout,
+    _plan,
+    _with_jitter,
+)
 from .exceptions import raise_for_status
 from .rate_limits import parse_rate_limits
 

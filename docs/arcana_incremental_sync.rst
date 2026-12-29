@@ -172,9 +172,11 @@ Reliability
   ``timeout`` ends the wait, and the raised ``TimeoutError`` names the last
   status and/or transport error so a stuck reindex is diagnosable.
 - **Fail-fast everywhere else.** Every other ARCANA call carries a default
-  ``(connect, read)`` timeout, so a stalled ``list_files`` / ``upload`` /
-  ``get`` raises ``requests.Timeout`` instead of hanging. In a batch,
-  ``on_result`` still records the per-file failure and the loop continues.
+  timeout, so a stalled ``list_files`` / ``upload`` / ``get`` raises a
+  ``requests`` exception instead of hanging. An upload may take 300 seconds per
+  file; ``timeout=`` (in ``sync_directory``: ``upload_timeout=``) changes that. In
+  a batch, ``on_result`` still records the per-file failure and the loop
+  continues.
 - **One reindex at a time.** Triggering a whole-arcana reindex while one is
   already running is rejected by the server, so guard with the ``index_status``
   check shown in Recipe 2 before triggering, and defer if it is non-terminal.

@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `<redacted>` instead of the API key or a part of it.
 - **Tests that send the same input through the sync and the async side**
   (`tests/test_sync_async_parity.py`).
+- **`timeout=` for ARCANA uploads:** on `arcana.upload()`, `upload_files()` and
+  `upload_directory()`, and as `upload_timeout=` on `sync_directory()` and
+  `setup_from_directory()`. It limits each file, not the whole batch.
+  `upload_to_arcana()` passes `timeout` and `overwrite` on.
 
 ### Changed
 
@@ -49,6 +53,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Large files and images no longer fail after 10 seconds of sending.** The limit
+  for connecting, or for writing on the async side, also covered sending the whole
+  body. `arcana.upload()` and the async calls that generate text now have 300
+  seconds for it. An upload still follows the client's `timeout=` if you set one.
 - **`models.list_tool_capable()` no longer takes a reached rate limit for "no tool
   support".** It waits per the client's retry policy, then raises
   `RateLimitError`; a rejected key raises `AuthenticationError`. A model that is

@@ -320,9 +320,14 @@ def upload_to_arcana(
     *,
     api_key: str | None = None,
     base_url: str | None = None,
+    **kwargs,
 ) -> dict | None:
-    """Upload a file to an arcana (functional API)."""
-    return _make_client(api_key, base_url).arcana.upload(name, file_path)
+    """Upload a file to an arcana (functional API).
+
+    ``overwrite`` and ``timeout`` are passed on to
+    :meth:`~saia_python.arcana.ArcanaService.upload`.
+    """
+    return _make_client(api_key, base_url).arcana.upload(name, file_path, **kwargs)
 
 
 def arcana_chat(

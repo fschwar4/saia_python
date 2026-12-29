@@ -90,9 +90,10 @@ def test_file_calls_pass_the_timeout_to_requests(call, a_file, given, sent):
     assert client._session.sent["timeout"] == sent
 
 
-def test_sending_a_file_may_take_as_long_as_processing_it():
-    """``requests`` limits sending the body by the connect part of the timeout."""
-    assert UPLOAD_TIMEOUT == GENERATION_TIMEOUT[1] == 300
+def test_sending_may_take_as_long_as_the_answer():
+    """``requests`` limits sending the body by the connect part of the timeout, so
+    a short one would abort a large file or image: one number for both parts."""
+    assert UPLOAD_TIMEOUT == GENERATION_TIMEOUT == 300
 
 
 @every_call
@@ -123,7 +124,9 @@ def test_the_async_client_uses_the_same_default():
     from saia_python.aio import AsyncSAIAClient
 
     timeout = AsyncSAIAClient(api_key="k")._client.timeout
-    assert (timeout.connect, timeout.read) == GENERATION_TIMEOUT
+    # httpx counts sending the whole body as "write".
+    assert timeout.read == timeout.write == GENERATION_TIMEOUT
+    assert timeout.connect == 10
 
 
 @pytest.fixture

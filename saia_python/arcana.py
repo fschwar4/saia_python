@@ -12,8 +12,11 @@ from urllib.parse import quote
 import requests
 
 from ._http import (
+    CLIENT_TIMEOUT,
     DEFAULT_TIMEOUT,
     GENERATION_TIMEOUT,
+    UPLOAD_TIMEOUT,
+    ClientTimeout,
     RetryPolicy,
     Timeout,
     coerce_retry,
@@ -132,8 +135,9 @@ class ArcanaService:
             the server accepting a request but never responding (e.g. while an
             arcana is locked mid-(re)index), which would otherwise block forever
             on the socket read. A single ``float`` applies to both phases; pass
-            ``None`` to disable. Defaults to ``(10, 60)``. The long-running chat
-            path (:meth:`chat`) is exempt.
+            ``None`` to disable. Defaults to ``(10, 60)``. File uploads use it only
+            if you change it, otherwise 300 seconds per file (see
+            :meth:`upload`). The long-running chat path (:meth:`chat`) is exempt.
     """
 
     def __init__(
@@ -676,7 +680,12 @@ class ArcanaService:
         return "\n".join(lines)
 
     def upload(
-        self, name: str, file_path: str | Path, *, overwrite: bool = False
+        self,
+        name: str,
+        file_path: str | Path,
+        *,
+        overwrite: bool = False,
+        timeout: Timeout | ClientTimeout = CLIENT_TIMEOUT,
     ) -> dict | None:
         """Upload a file to an arcana for indexing.
 
@@ -688,6 +697,11 @@ class ArcanaService:
             file_path: Path to the file to upload.
             overwrite: If ``True``, replace an existing file with the same
                 name (uses PUT instead of POST).
+            timeout: Seconds, or ``(connect, read)`` seconds; ``None`` waits
+                forever. The connect part also covers sending the file, the read
+                part the wait for the answer. The default is 300 for each, or the
+                ``timeout`` of the client if you changed that. Raise it for a
+                large file on a slow line.
 
         Returns:
             The API response (may be ``None`` on success per the API spec).
@@ -698,6 +712,10 @@ class ArcanaService:
         # Bytes, not an open file: a 429 retry (retry_mutations=True) sends the
         # same payload again, and a file would then be at its end.
         files = {"file": (file_path.name, file_path.read_bytes())}
+        if isinstance(timeout, ClientTimeout):
+            # The management default leaves 10 seconds for sending the file.
+            is_default = self._timeout == DEFAULT_TIMEOUT
+            timeout = UPLOAD_TIMEOUT if is_default else self._timeout
         if overwrite:
             resp = self._request(
                 "put",
@@ -705,6 +723,7 @@ class ArcanaService:
                 headers=self._headers(),
                 files=files,
                 idempotent=False,
+                timeout=timeout,
             )
         else:
             resp = self._request(
@@ -713,6 +732,7 @@ class ArcanaService:
                 headers=self._headers(),
                 files=files,
                 idempotent=False,
+                timeout=timeout,
             )
         raise_for_status(resp)
         return _json_or_none(resp)
@@ -727,6 +747,7 @@ class ArcanaService:
         overwrite: bool = False,
         verbose: bool = False,
         on_result: Callable[[Path, dict], None] | None = None,
+        timeout: Timeout | ClientTimeout = CLIENT_TIMEOUT,
     ) -> list[dict]:
         """Upload all files in a directory to an arcana.
 
@@ -743,6 +764,9 @@ class ArcanaService:
                 entry)`` after each file (``entry`` is that file's
                 ``{"file", "status", ["error"]}`` dict), for inline per-file
                 provenance / transaction logging.
+            timeout: Limit for **each file**, not for the whole batch; see
+                :meth:`upload`. A file that exceeds it is recorded as
+                ``"failed"``, and the next one is sent.
 
         Returns:
             A list of dicts with keys ``"file"`` (filename only),
@@ -757,7 +781,7 @@ class ArcanaService:
         _require_unique_names(files)
         return self._run_file_batch(
             files,
-            lambda fp: self.upload(name, fp, overwrite=overwrite),
+            lambda fp: self.upload(name, fp, overwrite=overwrite, timeout=timeout),
             default_status="uploaded",
             desc="Uploading",
             verbose=verbose,
@@ -772,6 +796,7 @@ class ArcanaService:
         overwrite: bool = True,
         verbose: bool = False,
         on_result: Callable[[Path, dict], None] | None = None,
+        timeout: Timeout | ClientTimeout = CLIENT_TIMEOUT,
     ) -> list[dict]:
         """Upload an explicit, caller-chosen list of files to an arcana.
 
@@ -795,6 +820,9 @@ class ArcanaService:
                 ``{"file", "status", ["error"]}`` dict). Lets a caller record
                 per-file provenance (e.g. a git SHA) or a transaction-log entry
                 as each upload completes, without reimplementing this loop.
+            timeout: Limit for **each file**, not for the whole batch; see
+                :meth:`upload`. A file that exceeds it is recorded as
+                ``"failed"``, and the next one is sent.
 
         Returns:
             A list of ``{"file", "status", ["error"]}`` dicts — the same shape
@@ -808,7 +836,7 @@ class ArcanaService:
         _require_unique_names(files)
         return self._run_file_batch(
             files,
-            lambda fp: self.upload(name, fp, overwrite=overwrite),
+            lambda fp: self.upload(name, fp, overwrite=overwrite, timeout=timeout),
             default_status="uploaded",
             desc="Uploading",
             verbose=verbose,
@@ -1029,6 +1057,7 @@ class ArcanaService:
         index_wait: bool = True,
         verbose: bool = False,
         on_result: Callable[[Path, dict], None] | None = None,
+        upload_timeout: Timeout | ClientTimeout = CLIENT_TIMEOUT,
     ) -> dict:
         """Sync a local directory into an arcana under caller-defined rules.
 
@@ -1071,6 +1100,8 @@ class ArcanaService:
                 Lets callers record per-file provenance / transaction logs
                 inline. Not called for ``prune`` deletions (those are
                 remote-only).
+            upload_timeout: Limit for each uploaded or replaced file, as
+                ``timeout`` in :meth:`upload`.
 
         Returns:
             A report ``dict`` with keys ``"uploaded"``, ``"replaced"``,
@@ -1114,7 +1145,12 @@ class ArcanaService:
             decision = plan[path]
             if decision == "skip":
                 return "skipped"
-            self.upload(name, path, overwrite=(decision == "replace"))
+            self.upload(
+                name,
+                path,
+                overwrite=(decision == "replace"),
+                timeout=upload_timeout,
+            )
             return "replaced" if decision == "replace" else "uploaded"
 
         entries = self._run_file_batch(
@@ -1342,6 +1378,7 @@ class ArcanaService:
         wait_for_index: bool = True,
         index_timeout: int = 600,
         verbose: bool = True,
+        upload_timeout: Timeout | ClientTimeout = CLIENT_TIMEOUT,
     ) -> dict:
         """End-to-end: create an arcana, upload a directory, build the index.
 
@@ -1373,6 +1410,8 @@ class ArcanaService:
                 ``timeout`` (seconds). Defaults to 600.
             verbose: Forwarded to :meth:`upload_directory`. Controls
                 the per-file progress bar.
+            upload_timeout: Forwarded to :meth:`upload_directory` as ``timeout``:
+                the limit for each file.
 
         Returns:
             A dict with three keys: ``"arcana"`` (the result from
@@ -1412,6 +1451,7 @@ class ArcanaService:
             source_dir,
             pattern=pattern,
             verbose=verbose,
+            timeout=upload_timeout,
         )
         index = self.generate_index(
             arcana_name,
@@ -1448,9 +1488,10 @@ class ArcanaService:
             arcana_id: The arcana ID to use for retrieval.
             stream: If ``True``, return a generator yielding chunks.
             timeout: Seconds, or ``(connect, read)`` seconds, to wait for the
-                server; ``None`` waits forever. The read part is the longest
-                silence, not the length of the whole answer. A server that stays
-                silent raises :class:`requests.exceptions.ReadTimeout`.
+                server; ``None`` waits forever. The connect part also covers
+                sending the request, the read part is the longest silence, not
+                the length of the whole answer. A server that stays silent raises
+                :class:`requests.exceptions.ReadTimeout`.
             **kwargs: Additional parameters forwarded to the API.
 
         Returns:

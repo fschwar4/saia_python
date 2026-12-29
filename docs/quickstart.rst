@@ -195,18 +195,29 @@ Integration`_). The older form without ``.create``,
 
 
 Every call that generates text takes a ``timeout`` in seconds, or as ``(connect,
-read)`` seconds. The default is ``(10, 300)``: the call gives up when the server
-stays silent for five minutes. An answer that keeps streaming may take longer.
-Raise it for a long answer without ``stream=True``; ``None`` waits forever:
+read)`` seconds. The default is ``300``: the call gives up when the server stays
+silent for five minutes. An answer that keeps streaming may take longer. Raise it
+for a long answer without ``stream=True``; ``None`` waits forever:
 
 .. code-block:: python
 
    client.chat.completions.create(model=..., messages=[...], timeout=900)
 
-``client.voice`` and ``client.documents`` take the same ``timeout``. Their default
-is ``300``, for sending the file and for the answer. The answer comes in one piece,
-so raise it for a long recording or document. In a ``(connect, read)`` pair, the
-connect part also limits how long sending the file may take.
+``client.voice`` and ``client.documents`` take the same ``timeout``. The answer comes
+in one piece, so raise it for a long recording or document.
+
+``client.arcana.upload()``, ``upload_files()`` and ``upload_directory()`` take it,
+too. Files are sent one after the other, and the limit holds for each file, not for
+the whole batch. In ``sync_directory()`` and ``setup_from_directory()`` it is called
+``upload_timeout``:
+
+.. code-block:: python
+
+   client.arcana.upload_directory(arcana_id, "path/to/docs/", timeout=900)
+
+The time limits sending the request and waiting for the answer separately. In a
+``(connect, read)`` pair, the connect part also covers sending (without ``async``),
+so keep it large enough for big files and images.
 
 
 Tool Use (Function Calling)

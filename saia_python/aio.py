@@ -48,15 +48,15 @@ from functools import cached_property
 from typing import TYPE_CHECKING, Any, cast
 
 from ._async_http import (
-    CLIENT_TIMEOUT,
-    ClientTimeout,
     aexecute,
     apost_chat_completion,
     apost_generation,
 )
 from ._async_streaming import AsyncSSEStream
 from ._http import (
+    CLIENT_TIMEOUT,
     GENERATION_TIMEOUT,
+    ClientTimeout,
     RetryPolicy,
     Timeout,
     coerce_retry,
@@ -88,8 +88,8 @@ log = logging.getLogger(__name__)
 
 _ARCANA_PATH = "/arcanas/api/v1"
 
-# The client is built with GENERATION_TIMEOUT, whose long read leaves room for a
-# slow RAG/chat answer. The read-only control-plane calls pass this short cap
+# The client is built with GENERATION_TIMEOUT, which leaves room for a slow
+# RAG/chat answer. The read-only control-plane calls pass this short cap
 # instead, as on the sync side. httpx wants a float/httpx.Timeout, not the
 # requests-style (connect, read) tuple, so it is a plain float.
 _CONTROL_PLANE_TIMEOUT = 60.0
@@ -620,8 +620,8 @@ class AsyncSAIAClient:
         self._api_key, self._base_url = resolve_credentials(api_key, base_url, key_file)
         self._retry = coerce_retry(retry)
         if timeout is None:
-            connect, read = GENERATION_TIMEOUT
-            timeout = httpx.Timeout(connect=connect, read=read, write=10.0, pool=10.0)
+            # "write" is the time for the whole body, so it gets the long limit too.
+            timeout = httpx.Timeout(GENERATION_TIMEOUT, connect=10.0, pool=10.0)
         self._client = httpx.AsyncClient(
             timeout=timeout,
             headers={

@@ -84,9 +84,10 @@ class ResponsesService(Service):
             retry: Overrides the service's rate-limit retry policy for this
                 call (``False`` fails fast on a 429).
             timeout: Seconds, or ``(connect, read)`` seconds, to wait for the
-                server; ``None`` waits forever. The read part is the longest
-                silence, not the length of the whole answer. A server that stays
-                silent raises :class:`requests.exceptions.ReadTimeout`.
+                server; ``None`` waits forever. The connect part also covers
+                sending the request, the read part is the longest silence, not
+                the length of the whole answer. A server that stays silent raises
+                :class:`requests.exceptions.ReadTimeout`.
             **kwargs: Additional parameters forwarded to the API (``tools``,
                 ``tool_choice``, ``text``, ``reasoning``, …).
 

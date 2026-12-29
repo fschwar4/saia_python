@@ -16,6 +16,7 @@ import random
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
+from enum import Enum
 
 import requests
 
@@ -29,25 +30,37 @@ log = logging.getLogger(__name__)
 # ("control-plane") requests that do not pass their own. A plain
 # :class:`requests.Session` has NO default timeout, so a request the server
 # accepts but never answers — common while an arcana is locked mid-(re)index —
-# blocks forever on the socket read. Long-running "data-plane" calls (chat
-# completions, voice transcription, document conversion) can legitimately run
-# for minutes, so they use the longer GENERATION_TIMEOUT and UPLOAD_TIMEOUT.
+# blocks forever on the socket read. Calls that generate text or send a file can
+# legitimately run for minutes, so they use the longer GENERATION_TIMEOUT and
+# UPLOAD_TIMEOUT.
 DEFAULT_TIMEOUT: tuple[float, float] = (10.0, 60.0)
 
 #: A request timeout: seconds, ``(connect, read)`` seconds, or ``None`` for none.
 Timeout = float | tuple[float, float] | None
 
-#: Default timeout of the calls that generate text, sync and async. The read part
-#: is the longest silence: the wait for a whole answer, or for the next piece of
-#: a stream. It is long because a model may think for minutes, but finite,
-#: because ``requests`` alone would wait forever.
-GENERATION_TIMEOUT: tuple[float, float] = (10.0, 300.0)
 
-#: Default timeout of the calls that send a file to be processed (voice,
-#: documents). One number for both parts, because the connect part also limits the
-#: time ``requests`` takes to send the body: with 10 seconds a large file on a slow
-#: line would fail.
-UPLOAD_TIMEOUT: float = GENERATION_TIMEOUT[1]
+class ClientTimeout(Enum):
+    """Says "use the timeout the client was built with"; ``None`` means none."""
+
+    USE = "client"
+
+    def __repr__(self) -> str:
+        return "<the client's timeout>"
+
+
+CLIENT_TIMEOUT = ClientTimeout.USE
+
+#: Default timeout of the calls that generate text, sync and async: the longest
+#: silence, i.e. the wait for a whole answer or for the next piece of a stream. It
+#: is long because a model may think for minutes, but finite, because ``requests``
+#: alone would wait forever. One number, not ``(connect, read)``: ``requests`` also
+#: limits sending the body by the connect part, and with 10 seconds a message with
+#: large images fails on a slow line.
+GENERATION_TIMEOUT: float = 300.0
+
+#: Default timeout of the calls that send a file (voice, documents, arcana upload).
+#: One number for the same reason.
+UPLOAD_TIMEOUT: float = GENERATION_TIMEOUT
 
 
 @dataclass

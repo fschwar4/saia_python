@@ -8,6 +8,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+from saia_python._http import CLIENT_TIMEOUT
 from saia_python.arcana import ArcanaService
 
 
@@ -49,6 +50,7 @@ def test_setup_from_directory_composes_create_upload_index(source_dir):
             update_toml=True,
             toml_label="my_kb",
             index_timeout=120,
+            upload_timeout=900,
             verbose=False,
         )
 
@@ -66,6 +68,7 @@ def test_setup_from_directory_composes_create_upload_index(source_dir):
         source_dir,
         pattern="**/*.md",
         verbose=False,
+        timeout=900,
     )
     m_index.assert_called_once_with(
         "MyKB-abc-uuid",
@@ -104,6 +107,7 @@ def test_setup_from_directory_respects_append_uuid_false(source_dir):
         source_dir,
         pattern="*.md",
         verbose=True,
+        timeout=CLIENT_TIMEOUT,
     )
 
 

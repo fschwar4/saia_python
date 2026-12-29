@@ -6,6 +6,7 @@ from unittest.mock import MagicMock
 import pytest
 import requests
 
+import saia_python
 from saia_python._http import RetryPolicy
 from saia_python.arcana import ArcanaService
 from saia_python.exceptions import APIError, RateLimitError
@@ -565,6 +566,77 @@ class TestDefaultTimeout:
         assert by_file == {"a.txt": "failed", "b.txt": "deleted"}
         failed = next(r for r in results if r["status"] == "failed")
         assert "read timed out" in failed["error"]
+
+
+class TestUploadTimeout:
+    """The connect part of a timeout also limits sending the body, so the 10
+    seconds of the management default are too few for a file."""
+
+    _UPLOADS = {
+        "upload": lambda svc, d, **kw: svc.upload("kb", d / "a.md", **kw),
+        "replace": lambda svc, d, **kw: svc.upload(
+            "kb", d / "a.md", overwrite=True, **kw
+        ),
+        "files": lambda svc, d, **kw: svc.upload_files("kb", d.iterdir(), **kw),
+        "directory": lambda svc, d, **kw: svc.upload_directory("kb", d, **kw),
+        "sync": lambda svc, d, **kw: svc.sync_directory(
+            "kb",
+            d,
+            select=lambda path, remote: "upload" if path.name == "a.md" else "replace",
+            index=False,
+            **{f"upload_{name}": value for name, value in kw.items()},
+        ),
+    }
+
+    @staticmethod
+    def _sent(svc) -> list:
+        calls = svc._session.post.call_args_list + svc._session.put.call_args_list
+        return [call.kwargs["timeout"] for call in calls]
+
+    @pytest.fixture
+    def svc(self):
+        svc = _make_service()
+        svc._session.post.return_value = svc._session.put.return_value = _ok_response()
+        svc.list_files = MagicMock(return_value=[])
+        return svc
+
+    @pytest.fixture
+    def folder(self, tmp_path):
+        for name in ("a.md", "b.md"):
+            (tmp_path / name).write_text(name)
+        return tmp_path
+
+    @pytest.mark.parametrize("upload", _UPLOADS.values(), ids=_UPLOADS)
+    @pytest.mark.parametrize(
+        "given, sent",
+        [({}, 300), ({"timeout": (5, 900)}, (5, 900)), ({"timeout": None}, None)],
+    )
+    def test_every_file_gets_the_limit(self, svc, folder, upload, given, sent):
+        upload(svc, folder, **given)
+        timeouts = self._sent(svc)
+        assert timeouts and all(timeout == sent for timeout in timeouts)
+
+    def test_a_changed_client_timeout_applies_unless_given(self, svc, folder):
+        svc._timeout = (20.0, 900.0)
+        svc.upload("kb", folder / "a.md")
+        svc.upload("kb", folder / "a.md", timeout=5)
+        assert self._sent(svc) == [(20.0, 900.0), 5]
+
+    def test_a_slow_file_does_not_stop_the_batch(self, svc, folder):
+        svc._session.post.side_effect = [
+            requests.ConnectionError("slow"),
+            _ok_response(),
+        ]
+        results = svc.upload_directory("kb", folder, timeout=1)
+        assert [r["status"] for r in results] == ["failed", "uploaded"]
+
+    def test_the_functional_api_passes_it_on(self, monkeypatch):
+        client = MagicMock()
+        monkeypatch.setattr(saia_python, "_make_client", lambda *args: client)
+        saia_python.upload_to_arcana("kb", "a.md", timeout=5, overwrite=True)
+        client.arcana.upload.assert_called_once_with(
+            "kb", "a.md", timeout=5, overwrite=True
+        )
 
 
 class TestOnResultHook:
