@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.13.1] — 2026-12-30
+
 ### Added
 
 - **Tests for changing the ARCANA ids in `config.toml`,** over several ways to
@@ -999,7 +1001,8 @@ open-source project tooling and incremental-upload helpers for ARCANA.
   resolution with owner-prefix handling.
 - Sphinx documentation (PyData theme) and a unit test suite.
 
-[Unreleased]: https://github.com/fschwar4/saia_python/compare/v0.13.0...HEAD
+[Unreleased]: https://github.com/fschwar4/saia_python/compare/v0.13.1...HEAD
+[0.13.1]: https://github.com/fschwar4/saia_python/compare/v0.13.0...v0.13.1
 [0.13.0]: https://github.com/fschwar4/saia_python/compare/v0.12.0...v0.13.0
 [0.12.0]: https://github.com/fschwar4/saia_python/compare/v0.11.0...v0.12.0
 [0.11.0]: https://github.com/fschwar4/saia_python/compare/v0.10.1...v0.11.0
