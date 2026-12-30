@@ -2,7 +2,12 @@
 
 from __future__ import annotations
 
+import atexit
+import copy
 import json
+import logging
+import threading
+import time
 import uuid as _uuid
 from collections.abc import Callable, Iterable
 from pathlib import Path
@@ -30,7 +35,25 @@ from ._streaming import SSEStream
 from ._util import progress_iter, warn_arcana_switch_off
 from .exceptions import APIError, raise_for_status
 
+log = logging.getLogger(__name__)
+
 _ARCANA_PATH = "/arcanas/api/v1"
+
+#: How long the end of the program waits for ``generate_index(wait=False)`` calls
+#: that are still under way. Sending takes a moment; the server may hold the
+#: answer back for minutes, and that is not worth waiting for.
+_EXIT_WAIT = 10.0
+_index_threads: set[threading.Thread] = set()
+
+
+def _finish_index_threads() -> None:
+    """Let pending index requests leave before the interpreter stops their threads."""
+    deadline = time.monotonic() + _EXIT_WAIT
+    for thread in list(_index_threads):
+        thread.join(max(0.0, deadline - time.monotonic()))
+
+
+atexit.register(_finish_index_threads)
 
 
 def extract_arcana_name(id_or_name: str) -> str:
@@ -1217,6 +1240,32 @@ class ArcanaService:
             )
         return report
 
+    def _trigger_index(self, name: str, url: str, *, timeout: float) -> None:
+        """Send the index request; raise only if it did not get through.
+
+        A dropped connection or a 504 is normal for a large arcana, see below.
+        """
+        try:
+            resp = self._request(
+                "post", url, headers=self._headers(), timeout=timeout, idempotent=False
+            )
+            raise_for_status(resp)
+        except (requests.exceptions.Timeout, requests.exceptions.ConnectionError):
+            # The trigger almost certainly reached the server (the body
+            # was written before the response was dropped). ARCANA
+            # commonly holds the trigger connection while it builds the
+            # embedding queue, then closes it without a response. The
+            # arcana state machine is authoritative, so the caller polls it.
+            # Sanity-check with a GET first: if that also fails at the
+            # transport level, the server is genuinely down and the error
+            # propagates.
+            self.get(name)
+        except APIError as e:
+            # 504 Gateway Timeout from nginx is the same shape: trigger
+            # accepted, gateway gave up waiting for a response.
+            if e.status_code != 504:
+                raise
+
     def generate_index(
         self,
         name: str,
@@ -1230,7 +1279,9 @@ class ArcanaService:
         By default this blocks until indexing completes (synchronous).
         For large arcanas the server may time out (504). Use
         ``wait=False`` to fire the request and return immediately,
-        then poll with :meth:`info` to check the index status.
+        then poll with :meth:`info` to check the index status. If that
+        request fails, a warning is logged. A program that ends right after
+        the call waits up to 10 seconds for the request to go out.
 
         Args:
             name: The arcana name or full ``owner/name`` ID.
@@ -1260,50 +1311,41 @@ class ArcanaService:
             this skip-``INDEXED`` behavior; if the server ever stops skipping,
             the call stays correct but re-embeds the whole arcana.
         """
-        import threading
-        import time
-
-        resolved = extract_arcana_name(name)
-        url = f"{self._arcana_base}/arcana/{_path_segment(resolved)}/generate-index"
+        url = (
+            f"{self._arcana_base}/arcana/"
+            f"{_path_segment(extract_arcana_name(name))}/generate-index"
+        )
 
         if not wait:
             # Fire-and-forget: send the trigger on a background thread so we
             # return to the caller immediately. It uses its OWN Session — the
             # caller polls via info()/get() on the shared client Session, and
             # requests.Session is not safe to use from two threads at once.
-            def _fire():
-                session = new_session_like(self._session)
-                try:
-                    session.post(url, headers=self._headers(), timeout=600)
-                except Exception:
-                    pass  # indexing status is checked via info()/get()
-                finally:
-                    session.close()
+            worker = copy.copy(self)
 
-            threading.Thread(target=_fire, daemon=True).start()
+            def _fire() -> None:
+                worker._session = new_session_like(self._session)
+                try:
+                    worker._trigger_index(name, url, timeout=600)
+                except Exception as exc:  # nobody is left to raise it to
+                    # Without the ARCANA's name and the server's text, which
+                    # may repeat it: logs get shared.
+                    status = getattr(exc, "status_code", None)
+                    log.warning(
+                        "generate_index(wait=False): the index request failed (%s). "
+                        "Check with client.arcana.info(...).",
+                        f"HTTP {status}" if status else type(exc).__name__,
+                    )
+                finally:
+                    worker._session.close()
+                    _index_threads.discard(thread)
+
+            thread = threading.Thread(target=_fire, daemon=True)
+            _index_threads.add(thread)
+            thread.start()
             return None
 
-        # Synchronous: fire the request, tolerate transport-level failures, then poll
-        try:
-            resp = self._request(
-                "post", url, headers=self._headers(), timeout=30, idempotent=False
-            )
-            raise_for_status(resp)
-        except (requests.exceptions.Timeout, requests.exceptions.ConnectionError):
-            # The trigger almost certainly reached the server (the body
-            # was written before the response was dropped). ARCANA
-            # commonly holds the trigger connection while it builds the
-            # embedding queue, then closes it without a response. The
-            # arcana state machine is authoritative — fall through to
-            # the poll loop. Sanity-check with a GET first: if that
-            # also fails at the transport level, the server is
-            # genuinely down and the error propagates.
-            self.get(name)
-        except APIError as e:
-            # 504 Gateway Timeout from nginx is the same shape: trigger
-            # accepted, gateway gave up waiting for a response.
-            if e.status_code != 504:
-                raise
+        self._trigger_index(name, url, timeout=30)
 
         # Poll until indexing finishes. Tolerate transient transport failures on
         # an individual poll (the index keeps building server-side) so a slow or

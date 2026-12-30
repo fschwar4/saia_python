@@ -1,12 +1,18 @@
 """Tests for saia_python.arcana — generate_index transport-error handling."""
 
+import http.server
 import os
+import subprocess
+import sys
+import threading
+import time
 from unittest.mock import MagicMock
 
 import pytest
 import requests
 
 import saia_python
+from saia_python import arcana as arcana_module
 from saia_python._http import RetryPolicy
 from saia_python.arcana import ArcanaService
 from saia_python.exceptions import APIError, RateLimitError
@@ -246,8 +252,6 @@ class TestGenerateIndexTransportErrors:
 def test_generate_index_wait_false_uses_dedicated_session(monkeypatch):
     """wait=False fires the trigger on its OWN Session (not the shared one)
     and closes it, so it never races the caller's polling get()s."""
-    import threading
-
     svc = _make_service()
     created_sessions = []
 
@@ -288,6 +292,85 @@ def test_generate_index_wait_false_uses_dedicated_session(monkeypatch):
     assert created_sessions[0].closed is True
     # The shared client Session was NOT used for the background trigger.
     svc._session.post.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "trigger, check, logged",
+    [
+        (_http_error_response(401, "no access to my-arcana"), None, "HTTP 401"),
+        (
+            requests.exceptions.ConnectionError("host/my-arcana refused"),
+            requests.exceptions.ConnectionError("host/my-arcana refused"),
+            "ConnectionError",
+        ),
+        # As with wait=True, these two are normal while a large index is built.
+        (_http_error_response(504, "gateway timeout"), None, None),
+        (requests.exceptions.ReadTimeout("slow"), _get_response("PENDING"), None),
+    ],
+    ids=["refused", "unreachable", "gateway-timeout", "answer-held-back"],
+)
+def test_generate_index_wait_false_logs_a_failure(
+    trigger, check, logged, monkeypatch, caplog
+):
+    session = MagicMock()
+    session.post.side_effect = [trigger]
+    session.get.side_effect = [check]
+    monkeypatch.setattr(arcana_module, "new_session_like", lambda _: session)
+
+    assert _make_service().generate_index("owner/my-arcana", wait=False) is None
+    arcana_module._finish_index_threads()
+
+    session.close.assert_called_once()
+    messages = [r.getMessage() for r in caplog.records if r.levelname == "WARNING"]
+    assert len(messages) == (1 if logged else 0)
+    for message in messages:
+        assert f"({logged})" in message
+        assert "my-arcana" not in message  # logs get shared
+
+
+def test_generate_index_wait_false_arrives_when_the_program_ends():
+    """The interpreter stops daemon threads, once before the request was sent."""
+    arrived = []
+
+    class _Handler(http.server.BaseHTTPRequestHandler):
+        def do_POST(self):
+            arrived.append(self.path)
+            self.send_response(200)
+            self.end_headers()
+
+        def log_message(self, *args):
+            pass
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        url = f"http://127.0.0.1:{server.server_port}/v1"
+        script = (
+            "import saia_python\n"
+            f"client = saia_python.SAIAClient(api_key='k', base_url={url!r})\n"
+            "client.arcana.generate_index('kb', wait=False)\n"
+        )
+        subprocess.run(
+            [sys.executable, "-W", "ignore", "-c", script], check=True, timeout=30
+        )
+    finally:
+        server.shutdown()
+        server.server_close()
+    assert arrived == ["/v1/arcanas/api/v1/arcana/kb/generate-index"]
+
+
+def test_the_end_of_the_program_waits_only_so_long(monkeypatch):
+    monkeypatch.setattr(arcana_module, "_EXIT_WAIT", 0.05)
+    release = threading.Event()
+    threads = {threading.Thread(target=release.wait, daemon=True) for _ in range(3)}
+    monkeypatch.setattr(arcana_module, "_index_threads", threads)
+    for thread in threads:
+        thread.start()
+    start = time.monotonic()
+    arcana_module._finish_index_threads()
+    waited = time.monotonic() - start
+    release.set()
+    assert 0.04 < waited < 5  # all of them together, not each
 
 
 def _ok_response() -> MagicMock:

@@ -121,6 +121,9 @@ Test Inventory
    * - ``TestWriteWithTwoConfigFiles``
      - Adding and removing an ARCANA ID takes effect, copies nothing between the
        files and keeps their content
+   * - ``TestConfigFileStaysIntact``
+     - Every way to write the ids keeps the rest of the file; an interrupted
+       write changes nothing; read-only files, modes and symlinks survive
 
 ``test_auth.py`` — Legacy Removal
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

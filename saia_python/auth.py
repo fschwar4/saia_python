@@ -13,6 +13,8 @@ from __future__ import annotations
 
 import os
 import re
+import shutil
+import tempfile
 from functools import reduce
 from pathlib import Path
 from typing import Any
@@ -191,8 +193,30 @@ def _find_ids_path() -> Path:
 
 
 def _write_toml(path: Path, data) -> None:
-    """Write a TOML document to a file, preserving comments and formatting."""
-    path.write_text(tomlkit.dumps(data), encoding="utf-8")
+    """Write a TOML document to a file, preserving comments and formatting.
+
+    An existing file is replaced in one step by a complete new one, so an
+    interrupted write (e.g. a full disk) leaves it as it was.
+    """
+    text = tomlkit.dumps(data)
+    if not path.exists():
+        path.write_text(text, encoding="utf-8")
+        return
+    target = path.resolve()  # a symlink stays a symlink
+    # Replacing needs no write access to the file itself. Opening it for writing
+    # keeps a read-only file protected; "r+" does not empty it.
+    target.open("r+").close()
+    fd, name = tempfile.mkstemp(dir=target.parent, prefix=f".{target.name}.")
+    try:
+        with open(fd, "w", encoding="utf-8") as file:
+            file.write(text)
+            file.flush()
+            os.fsync(file.fileno())
+        shutil.copymode(target, name)
+        os.replace(name, target)
+    except BaseException:
+        Path(name).unlink(missing_ok=True)
+        raise
 
 
 def add_arcana_to_config(arcana_id: str, *, label: str | None = None) -> Path:

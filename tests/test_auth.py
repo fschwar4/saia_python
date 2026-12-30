@@ -4,6 +4,7 @@ import os
 from unittest.mock import MagicMock
 
 import pytest
+import tomlkit
 
 from saia_python._http import RetryPolicy
 from saia_python.arcana import ArcanaService, extract_arcana_name
@@ -484,6 +485,101 @@ class TestWriteWithTwoConfigFiles:
         with pytest.raises(ValueError, match="left unchanged"):
             add_arcana_to_config("o/a")
         assert project.read_bytes() == content
+
+
+_BEFORE = '# my notes\n[saia]\nusername = "u"\n\n'
+_AFTER = "\n[other]\nx = 1  # keep\n"
+#: Ways to write the same two ids.
+_SHAPES = {
+    "lines": '[saia.arcana]\nids = [\n  "o/a",\n  "o/b",\n]\n',
+    "comments": '[saia.arcana]\nids = [\n  "o/a",  # one\n  "o/b"  # two\n]\n',
+    "default": '[saia.arcana]\ndefault = "o/a"\nids = ["o/a", "o/b"]\n',
+    "labels": '[saia.arcana]\nids = ["o/a", "o/b"]\n[saia.arcana.labels]\nk = "o/a"\n',
+    "inline": 'arcana = {default = "o/a", ids = ["o/a", "o/b"]}\n',
+    "dotted": 'arcana.default = "o/a"\narcana.ids = ["o/a", "o/b"]\n',
+}
+
+
+class TestConfigFileStaysIntact:
+    """A change of the ARCANA ids leaves the rest of the file alone."""
+
+    @staticmethod
+    def _parsed(path):
+        parsed = tomlkit.parse(path.read_text()).unwrap()
+        return parsed, parsed["saia"].pop("arcana", {})
+
+    @pytest.mark.parametrize("shape", _SHAPES)
+    @pytest.mark.parametrize(
+        "change, arcana_id, ids",
+        [
+            (add_arcana_to_config, "o/new", ["o/a", "o/b", "o/new"]),
+            (add_arcana_to_config, "o/b", ["o/a", "o/b"]),
+            (remove_arcana_from_config, "o/a", ["o/b"]),
+            (remove_arcana_from_config, "o/b", ["o/a"]),
+            (remove_arcana_from_config, "o/unknown", ["o/a", "o/b"]),
+        ],
+        ids=["add", "add-again", "remove-first", "remove-last", "remove-unknown"],
+    )
+    def test_ids(self, configs, shape, change, arcana_id, ids):
+        _, project = configs(project=_BEFORE + _SHAPES[shape] + _AFTER)
+        change(arcana_id)
+        rest, arcana = self._parsed(project)
+        assert arcana["ids"] == ids
+        if change is remove_arcana_from_config:
+            assert arcana.get("default") != arcana_id
+            assert arcana_id not in arcana.get("labels", {}).values()
+        assert rest == {"saia": {"username": "u"}, "other": {"x": 1}}
+        text = project.read_text()
+        assert text.startswith(_BEFORE) and text.endswith(_AFTER)
+
+    @pytest.mark.parametrize("shape", _SHAPES)
+    def test_label(self, configs, shape):
+        text = _BEFORE + _SHAPES[shape] + _AFTER
+        _, project = configs(project=text)
+        if shape in ("inline", "dotted"):  # tomlkit adds no table there
+            with pytest.raises((ValueError, AttributeError)):
+                add_arcana_to_config("o/new", label="new")
+            assert project.read_text() == text
+            return
+        add_arcana_to_config("o/new", label="new")
+        rest, arcana = self._parsed(project)
+        assert arcana["labels"]["new"] == "o/new"
+        assert arcana["ids"] == ["o/a", "o/b"]
+        assert rest == {"saia": {"username": "u"}, "other": {"x": 1}}
+
+    def test_an_interrupted_write_changes_nothing(self, configs):
+        """The system allows 40 more bytes, as on a disk that runs full."""
+        resource = pytest.importorskip("resource")
+        text = _BEFORE + _SHAPES["lines"] + _AFTER
+        _, project = configs(project=text)
+        soft, hard = resource.getrlimit(resource.RLIMIT_FSIZE)
+        resource.setrlimit(resource.RLIMIT_FSIZE, (40, hard))
+        try:
+            with pytest.raises(OSError):
+                add_arcana_to_config("o/new")
+        finally:
+            resource.setrlimit(resource.RLIMIT_FSIZE, (soft, hard))
+        assert project.read_text() == text
+        assert os.listdir(project.parent) == ["config.toml"]  # nothing left over
+
+    def test_a_read_only_file_is_not_replaced(self, configs):
+        _, project = configs(project=_BEFORE)
+        project.chmod(0o444)
+        with pytest.raises(PermissionError):
+            add_arcana_to_config("o/new")
+        assert project.read_text() == _BEFORE
+
+    @pytest.mark.skipif(os.name == "nt", reason="POSIX modes and symlinks")
+    def test_mode_and_symlink_survive(self, configs, tmp_path):
+        _, project = configs()
+        target = tmp_path / "shared.toml"
+        target.write_text(_BEFORE)
+        target.chmod(0o640)
+        project.symlink_to(target)
+        add_arcana_to_config("o/new")
+        assert project.is_symlink()
+        assert "o/new" in target.read_text()
+        assert target.stat().st_mode & 0o777 == 0o640
 
 
 # ---------------------------------------------------------------------------

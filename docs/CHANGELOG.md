@@ -7,8 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Tests for changing the ARCANA ids in `config.toml`,** over several ways to
+  write the same settings.
+
 ### Fixed
 
+- **`arcana.generate_index(wait=False)` at the end of a program is now sent.**
+  Python used to stop the background thread before the request went out, so no
+  index was built. The end of the program now waits for it, 10 seconds at most.
+  The same goes for `sync_directory(index_wait=False)` and
+  `setup_from_directory(wait_for_index=False)`.
+- **A failed `generate_index(wait=False)` is no longer silent:** it logs a warning
+  with the HTTP status or the kind of error, without the ARCANA's name.
+- **An interrupted write no longer damages `config.toml`.** Adding or removing an
+  ARCANA id replaces the file in one step, so for example a full disk leaves the
+  old one as it was. A read-only file stays protected.
 - **A stream chunk that is not valid JSON is no longer skipped in silence.** The
   sync and the async stream now log a warning with the chunk's length and the
   JSON error, because part of the answer may be missing. The chunk's content is
