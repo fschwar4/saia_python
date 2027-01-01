@@ -64,6 +64,9 @@ identifiers:
   - type: doi
     value: "10.5281/zenodo.25865416"   # this specific release
     description: Zenodo Software Version DOI (v0.13.1)
+  - type: doi
+    value: "10.5281/zenodo.25867121"   # this specific release
+    description: Zenodo Software Version DOI (v0.14.0)
 keywords:
   - GWDG
   - SAIA
