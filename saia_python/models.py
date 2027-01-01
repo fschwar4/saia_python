@@ -69,11 +69,24 @@ def model_ids_of(models: Iterable[object]) -> list[str]:
     return list(seen)
 
 
-def _calls_a_tool(answer: object) -> bool:
-    """Whether a chat answer's first choice calls a tool."""
+#: Token budget of one tool-capability probe. Reasoning models think before they
+#: call the tool: up to 153 tokens for this prompt (seen 2027-01-01).
+_PROBE_MAX_TOKENS = 1000
+
+
+def _read_probe(answer: object) -> tuple[bool, str | None]:
+    """Read a tool-capability probe's answer: ``(calls a tool, problem)``.
+
+    An answer cut off before a tool call says nothing about the model: it may
+    still have been thinking. That is a problem, not a "no".
+    """
     choices = answer.get("choices") if isinstance(answer, dict) else None
-    message = (choices[0].get("message") or {}) if choices else {}
-    return bool(message.get("tool_calls"))
+    choice = choices[0] if choices else {}
+    if (choice.get("message") or {}).get("tool_calls"):
+        return True, None
+    if choice.get("finish_reason") == "length":
+        return False, f"cut off at {_PROBE_MAX_TOKENS} tokens before a tool call"
+    return False, None
 
 
 def probe_model_id(models: list) -> str | None:
@@ -176,8 +189,9 @@ class ModelsService:
 
         Returns:
             A list of model ID strings that responded with a tool call. A model
-            that could not be probed (it is down, or did not answer in time) is
-            left out with a logged warning.
+            that could not be probed (it is down, did not answer in time, or
+            used up its tokens before it called the tool) is left out with a
+            logged warning.
 
         Raises:
             RateLimitError: The rate limit is reached and the retry policy gave
@@ -216,7 +230,7 @@ class ModelsService:
                 "model": mid,
                 "messages": _PROBE_MESSAGES,
                 "tools": _PROBE_TOOLS,
-                "max_tokens": 50,
+                "max_tokens": _PROBE_MAX_TOKENS,
             }
             problem = None
             has_tools = False
@@ -228,7 +242,7 @@ class ModelsService:
                     policy=self._retry,
                     idempotent=True,
                     json=body,
-                    timeout=30,
+                    timeout=60,
                 )
                 if resp.status_code in (401, 429):
                     # True for every model, and no word about this one.
@@ -236,7 +250,7 @@ class ModelsService:
                 if resp.status_code == 403 or resp.status_code >= 500:
                     problem = f"HTTP {resp.status_code}"
                 elif resp.status_code < 400:
-                    has_tools = _calls_a_tool(resp.json())
+                    has_tools, problem = _read_probe(resp.json())
                 # Another 4xx is an answer: SAIA rejects tools for this model.
             except (requests.RequestException, ValueError) as exc:
                 problem = f"{type(exc).__name__}: {exc}"

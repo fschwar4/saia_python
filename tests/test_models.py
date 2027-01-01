@@ -182,11 +182,14 @@ def _tool_service(answers: dict, *, retry=False) -> ModelsService:
     return ModelsService(session, "https://x/v1", retry=retry)
 
 
-def _probe_answer(status: int = 200, *, tool: bool = False, **headers) -> MagicMock:
+def _probe_answer(
+    status: int = 200, *, tool: bool = False, finish: str | None = None, **headers
+) -> MagicMock:
     resp = MagicMock(status_code=status, ok=status < 400, headers=headers, text="")
     message = {"tool_calls": [{"id": "1"}]} if tool else {"content": "no"}
+    choice = {"message": message, "finish_reason": finish}
     resp.json.return_value = (
-        {"choices": [{"message": message}]} if status < 400 else {"detail": "refused"}
+        {"choices": [choice]} if status < 400 else {"detail": "refused"}
     )
     return resp
 
@@ -225,3 +228,32 @@ def test_list_tool_capable_warns_about_a_model_it_could_not_probe(caplog):
     assert "down" in warned[0] and "HTTP 503" in warned[0]
     assert "not allowed" in warned[1] and "HTTP 403" in warned[1]
     assert "silent" in warned[2] and "ReadTimeout" in warned[2]
+
+
+def test_list_tool_capable_leaves_a_reasoning_model_room_to_think():
+    # Seen 2027-01-01: qwen3.6-35b-a3b needed up to 153 tokens for the probe.
+    service = _tool_service({"thinker": []})
+
+    def post(url, *, json, timeout):
+        done = json["max_tokens"] >= 153
+        return _probe_answer(tool=done, finish="tool_calls" if done else "length")
+
+    service._session.post.side_effect = post
+    assert service.list_tool_capable() == ["thinker"]
+
+
+def test_list_tool_capable_warns_about_a_cut_off_answer(caplog, capsys):
+    # Cut off while thinking: no word on whether the model can call tools.
+    service = _tool_service(
+        {
+            "thinks on": [_probe_answer(finish="length")],
+            "cut off in the call": [_probe_answer(tool=True, finish="length")],
+            "text only": [_probe_answer(finish="stop")],
+        }
+    )
+    assert service.list_tool_capable(verbose=True) == ["cut off in the call"]
+    (warning,) = [record.getMessage() for record in caplog.records]
+    assert "could not probe thinks on" in warning and "cut off" in warning
+    printed = capsys.readouterr().out.splitlines()
+    assert "error: cut off" in printed[0]
+    assert printed[2].endswith("no tools")
