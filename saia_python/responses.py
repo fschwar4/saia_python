@@ -17,6 +17,9 @@ OpenAI SDK's objects, is dumped to a dict first. The shapes understood so far:
   ``content_block_delta`` events with a ``text_delta``. Thinking blocks are
   skipped.
 
+What the text leaves out, the thinking of a reasoning model, is what
+:func:`reasoning_of` reads from a complete answer.
+
 Every caller would otherwise write the same lookup chain. The helpers make it
 safe and uniform: a response without text returns ``""`` (with a logged
 warning, or only a DEBUG line when the response calls a tool instead) so
@@ -77,29 +80,32 @@ def _unwrap_event(data: Any) -> Any:
     return data
 
 
-def _output_text(data: dict) -> str:
-    """Join the ``output_text`` parts of a Responses API object's message items."""
+def _output_texts(data: dict, item_type: str, part_type: str) -> list[str]:
+    """The ``part_type`` texts of a Responses API object's ``item_type`` items."""
     texts = []
     for item in data.get("output") or ():
-        if not isinstance(item, dict) or item.get("type") != "message":
+        if not isinstance(item, dict) or item.get("type") != item_type:
             continue
         for part in item.get("content") or ():
-            if isinstance(part, dict) and part.get("type") == "output_text":
+            if isinstance(part, dict) and part.get("type") == part_type:
                 text = part.get("text")
                 if isinstance(text, str):
                     texts.append(text)
-    return "".join(texts)
+    return texts
 
 
-def _message_text(data: dict) -> str:
-    """Join the ``text`` blocks of a Messages API object's ``content``."""
+def _block_texts(data: dict, kind: str) -> list[str]:
+    """The texts of a Messages API object's ``kind`` blocks.
+
+    A ``text`` or ``thinking`` block holds its text under its own type's name.
+    """
     texts = []
     for block in data.get("content") or ():
-        if isinstance(block, dict) and block.get("type") == "text":
-            text = block.get("text")
+        if isinstance(block, dict) and block.get("type") == kind:
+            text = block.get(kind)
             if isinstance(text, str):
                 texts.append(text)
-    return "".join(texts)
+    return texts
 
 
 def _is_completion(data: dict, choice: dict) -> bool:
@@ -172,7 +178,8 @@ def text_of(response: Any) -> str:
     Responses API object it joins every ``output_text`` part of every
     ``message`` item and skips reasoning, as the OpenAI SDK's
     ``Response.output_text`` does. For a Messages API object it joins every
-    ``text`` block and skips ``thinking``. A response whose token budget ran
+    ``text`` block and skips ``thinking``. :func:`reasoning_of` reads what is
+    skipped here. A response whose token budget ran
     out (``finish_reason: "length"``, ``status: "incomplete"``,
     ``stop_reason: "max_tokens"``) still gives the text so far.
 
@@ -223,7 +230,7 @@ def text_of(response: Any) -> str:
         log.warning("text_of: not a response: %s", type(response).__name__)
         return ""
     if data.get("object") == "response":
-        text = _output_text(data)
+        text = "".join(_output_texts(data, "message", "output_text"))
         if not text:
             status = data.get("status")
             _log_no_text(
@@ -234,7 +241,7 @@ def text_of(response: Any) -> str:
             )
         return text
     if data.get("type") == "message":
-        text = _message_text(data)
+        text = "".join(_block_texts(data, "text"))
         if not text:
             stop_reason = data.get("stop_reason")
             _log_no_text(
@@ -268,6 +275,55 @@ def text_of(response: Any) -> str:
         )
         return ""
     return str(content)
+
+
+def reasoning_of(response: Any) -> str:
+    """Extract a reasoning model's thinking from a complete response.
+
+    The counterpart of :func:`text_of`, which gives the answer without the
+    thinking. It takes the same responses, native dicts and SDK objects alike,
+    and looks where each route puts the thinking:
+
+    - chat: ``reasoning`` of the first choice's message, or
+      ``reasoning_content``, the field's older name in OpenAI-compatible
+      servers;
+    - Responses API: the ``reasoning_text`` parts of the ``reasoning`` items;
+    - Messages API: the ``thinking`` blocks. Their signatures and
+      ``redacted_thinking`` blocks hold no readable text and are skipped.
+
+    Most answers hold no thinking, so an empty result is normal and logs no
+    warning. How much a model thinks can be set per request, see
+    :ref:`reasoning-models`.
+
+    Args:
+        response: A response dict, or an SDK object with ``model_dump()``. A
+            stream has no complete response; only a Responses stream sends it
+            at the end, so there ``reasoning_of(text.last)`` works once
+            ``text = iter_text(stream)`` has been read.
+
+    Returns:
+        The thinking, several blocks separated by a blank line, or ``""`` if
+        the response holds none.
+
+    Example::
+
+        resp = client.chat.completions.create("qwen3.8-27b", messages)
+        print(saia_python.reasoning_of(resp))  # how the model got there
+        print(saia_python.text_of(resp))       # the answer
+    """
+    data = _unwrap_event(_as_dict(response))
+    if not isinstance(data, dict):
+        log.warning("reasoning_of: not a response: %s", type(response).__name__)
+        return ""
+    if data.get("object") == "response":
+        return "\n\n".join(_output_texts(data, "reasoning", "reasoning_text"))
+    if data.get("type") == "message":
+        return "\n\n".join(_block_texts(data, "thinking"))
+    choices = data.get("choices") or [None]
+    first = choices[0] if isinstance(choices[0], dict) else {}
+    message = first.get("message") or {}
+    thinking = message.get("reasoning") or message.get("reasoning_content")
+    return thinking if isinstance(thinking, str) else ""
 
 
 def _stream_error(chunk: dict) -> Any:

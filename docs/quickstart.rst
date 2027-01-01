@@ -266,6 +266,12 @@ JSON schemas; the model decides when to invoke them:
        )
        print(final["choices"][0]["message"]["content"])
 
+Not every model takes tools. ``eurollm-22b-instruct-2512`` and
+``qwen3-omni-30b-a3b-instruct`` answer normally, but reject a request with
+``tools`` (seen 2027-01-01); the call raises an
+:class:`~saia_python.APIError`. ``client.models.list_tool_capable()`` finds the
+models that do, with one request per model.
+
 
 .. _mcp-servers:
 
@@ -329,6 +335,85 @@ With the OpenAI SDK, set the parts yourself:
    )
 
 
+.. _reasoning-models:
+
+Reasoning Models
+----------------
+
+Reasoning models think before they answer. ``reasoning_effort`` sets how much,
+and ``"none"`` turns the thinking off on most of them:
+
+.. code-block:: python
+
+   from saia_python import reasoning_of, text_of
+
+   response = client.chat.completions.create(
+       model="qwen3.8-27b",
+       messages=[{"role": "user", "content": "What is 17 + 25?"}],
+       reasoning_effort="low",
+   )
+   print(reasoning_of(response))  # what the model thought
+   print(text_of(response))       # the answer
+
+:func:`~saia_python.reasoning_of` works on every route and returns ``""`` when
+there was no thinking. It reads complete answers, not streams.
+
+The library sends the field as it is, with the async client and
+``completions_structured`` too. SAIA knows the levels ``none``, ``minimal``,
+``low``, ``medium``, ``high``, ``xhigh`` and ``max``, but some models take only a
+part of them. Any other level raises an :class:`~saia_python.APIError` whose
+message names the accepted ones, though not always ``none``.
+
+Seen 2027-01-01, with three short questions per model and level:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 36 30 34
+
+   * - Model
+     - Accepted levels
+     - Thinking
+   * - ``deepseek-v4-flash-0731``, ``qwen3.5-397b-a17b``, ``qwen3.6-35b-a3b``
+     - all
+     - off with ``none``
+   * - ``deepseek-v4.1-flash-1017``
+     - ``none``, ``low``, ``high``, ``xhigh``, ``max``
+     - off with ``none``
+   * - ``qwen3.8-27b``
+     - ``none``, ``low``, ``medium``, ``xhigh`` (default)
+     - off with ``none``
+   * - ``gemma-4-31b-it``
+     - all
+     - off by default and with ``none``, on with any other level
+   * - ``mistral-large-4-1t-a52b``
+     - ``low``, ``medium``, ``high``
+     - always on
+   * - ``glm-5.3``, ``glm-5.3-flash``
+     - all
+     - on even with ``none``; short or skipped with ``low`` and ``high``
+   * - ``eurollm-22b-instruct-2512``, ``meta-llama-3.1-8b-instruct``,
+       ``qwen3-30b-a3b-instruct-2507``, ``qwen3-coder-next``,
+       ``qwen3-omni-30b-a3b-instruct``
+     - all
+     - never; the level has no visible effect
+
+What to know:
+
+- **A level is a hint.** Apart from what the table says, the levels made no clear
+  difference to the length of the thinking in these short questions.
+- **Thinking counts against** ``max_tokens``. If the budget runs out first, the
+  answer has the ``finish_reason`` ``"length"`` and may hold no text and no tool
+  call. For a model that thinks,
+  ``response["usage"]["completion_tokens_details"]["reasoning_tokens"]`` says how
+  many tokens that took.
+- **No small default without** ``max_tokens``. Asked for a long answer, 13 of the
+  14 models were still generating after 45 seconds and more than 1,500 chunks;
+  the other one finished by itself.
+- **More than the context length is rejected.** ``max_tokens`` can be at most
+  32,768 for ``eurollm-22b-instruct-2512`` and 25,536 for
+  ``qwen3-omni-30b-a3b-instruct``. The other 12 models accepted 64,000.
+
+
 Structured Output
 -----------------
 
@@ -359,7 +444,8 @@ the messages what each field should hold.
 Reasoning models think before they answer, and the thinking counts against
 ``max_tokens``. If the budget runs out first, the call raises
 :class:`~saia_python.StructuredOutputError` instead of returning half an
-object. Leave room, or turn thinking off where the chat template allows it:
+object. Leave room, or turn thinking off: with ``reasoning_effort="none"`` where
+the model takes it (see :ref:`reasoning-models`), or through the chat template:
 
 .. code-block:: python
 

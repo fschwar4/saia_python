@@ -1,4 +1,5 @@
-"""Tests for saia_python.responses: text_of, iter_text, aiter_text, usage_of.
+"""Tests for saia_python.responses: text_of, reasoning_of, iter_text, aiter_text,
+usage_of.
 
 The SDK tests run the real OpenAI client over an ``httpx.MockTransport`` that
 answers with the recorded SAIA responses, so the helpers see exactly the
@@ -19,12 +20,14 @@ from saia_python import (
     aiter_text,
     iter_text,
     parse_arcana_references,
+    reasoning_of,
     text_of,
     usage_of,
 )
 from saia_python.exceptions import APIError
 
 from ._generation_fixtures import (
+    CHAT_REASONING,
     COMPLETION,
     COMPLETION_N2_CHUNKS,
     COMPLETION_STREAM_LINES,
@@ -1156,3 +1159,88 @@ def test_async_text_iterator_aclose_closes_the_stream_once(read):
         return stream.closed, [piece async for piece in text]
 
     assert asyncio.run(_run()) == (1, [])
+
+
+# --- reasoning_of ----------------------------------------------------------------
+
+THOUGHT = "We need answer only number. 2+2=4. Must comply."
+
+
+def test_reasoning_of_reads_every_route_and_text_of_leaves_it_out():
+    chat_thought = "We need answer only number. 2+2=4. Need comply number only."
+    for response, thought in (
+        (CHAT_REASONING, chat_thought),
+        (RESPONSE_REASONING, THOUGHT),
+        (MESSAGE_REASONING, THOUGHT),
+    ):
+        assert (reasoning_of(response), text_of(response)) == (thought, "4")
+
+
+def test_reasoning_of_reads_openai_sdk_objects():
+    chat = _sdk_client(
+        json.dumps(CHAT_REASONING).encode(), "application/json"
+    ).chat.completions.create(model="m", messages=[])
+    response = _sdk_client(
+        json.dumps(RESPONSE_REASONING).encode(), "application/json"
+    ).responses.create(model="m", input="q")
+    assert reasoning_of(chat) == CHAT_REASONING["choices"][0]["message"]["reasoning"]
+    assert reasoning_of(response) == THOUGHT
+
+
+def test_reasoning_of_reads_the_older_chat_field():
+    message = {"content": "4", "reasoning": None, "reasoning_content": "hmm"}
+    assert reasoning_of({"choices": [{"message": message}]}) == "hmm"
+
+
+def test_reasoning_of_reads_an_answer_that_ran_out_of_tokens_while_thinking():
+    message = {"content": None, "reasoning": "Okay, the user"}
+    response = {"choices": [{"message": message, "finish_reason": "length"}]}
+    assert reasoning_of(response) == "Okay, the user"
+
+
+def test_reasoning_of_separates_blocks_and_skips_what_is_not_readable():
+    message = {
+        "type": "message",
+        "content": [
+            {"type": "thinking", "thinking": "first", "signature": "s"},
+            {"type": "redacted_thinking", "data": "…"},
+            {"type": "tool_use", "id": "t", "name": "get_weather", "input": {}},
+            {"type": "thinking", "thinking": None},
+            "junk",
+            {"type": "thinking", "thinking": "second", "signature": "s"},
+            {"type": "text", "text": "4"},
+        ],
+    }
+    assert reasoning_of(message) == "first\n\nsecond"
+
+
+@pytest.mark.parametrize(
+    "response",
+    [
+        COMPLETION,
+        RESPONSE,
+        MESSAGE,
+        {"choices": [{"message": {"content": "4", "reasoning": None}}]},
+        {"choices": [{"message": None}]},
+        {"choices": []},
+        {},
+    ],
+)
+def test_reasoning_of_is_empty_without_a_warning_when_there_was_no_thinking(
+    caplog, response
+):
+    with caplog.at_level(logging.DEBUG, logger="saia_python.responses"):
+        assert reasoning_of(response) == ""
+    assert _logged(caplog) == []
+
+
+def test_reasoning_of_warns_about_something_that_is_no_response(caplog):
+    with caplog.at_level(logging.WARNING, logger="saia_python.responses"):
+        assert reasoning_of("not a response") == ""
+    assert _logged(caplog) == [("WARNING", "reasoning_of: not a response: str")]
+
+
+def test_reasoning_of_reads_the_last_event_of_a_responses_stream():
+    text = iter_text(_parse(RESPONSE_REASONING_STREAM_LINES))
+    assert "".join(text) == "4"
+    assert reasoning_of(text.last) == THOUGHT

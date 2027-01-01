@@ -155,7 +155,7 @@ saia-python/
 │   ├── completions.py            # CompletionsService — raw-text completion
 │   ├── responses_api.py          # ResponsesService — OpenAI Responses format
 │   ├── messages.py               # MessagesService — Anthropic Messages format
-│   ├── responses.py              # text_of, iter_text, usage_of — read any result
+│   ├── responses.py              # text_of, reasoning_of, iter_text, usage_of
 │   ├── structured.py             # Structured output from a Pydantic model
 │   ├── voice.py                  # VoiceService — transcribe + translate
 │   ├── arcana.py                 # ArcanaService — RAG / knowledge bases

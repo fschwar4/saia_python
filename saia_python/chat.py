@@ -67,7 +67,8 @@ class ChatCompletions:
     ) -> dict | SSEStream:
         """Send a chat completion request.
 
-        Read the answer with :func:`~saia_python.text_of` and the token counts
+        Read the answer with :func:`~saia_python.text_of`, a reasoning model's
+        thinking with :func:`~saia_python.reasoning_of` and the token counts
         with :func:`~saia_python.usage_of`. For a stream,
         :func:`~saia_python.iter_text` yields the text and its iterator's
         :attr:`~saia_python.TextIterator.usage` holds the counts.
@@ -91,7 +92,9 @@ class ChatCompletions:
                 sending the request, the read part is the longest silence, not
                 the length of the whole answer. A server that stays silent raises
                 :class:`requests.exceptions.ReadTimeout`.
-            **kwargs: Additional parameters forwarded to the API.
+            **kwargs: Additional parameters forwarded to the API, e.g.
+                ``reasoning_effort="low"`` for a reasoning model. Which levels a
+                model accepts differs, see :ref:`reasoning-models`.
 
         Returns:
             When ``stream=False``: the API response dict, with an extra

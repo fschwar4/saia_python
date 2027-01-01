@@ -10,6 +10,7 @@ Messages API (:meth:`~saia_python.messages.MessagesService.create`). They read
 the native dicts and SDK objects alike.
 
 .. autofunction:: saia_python.text_of
+.. autofunction:: saia_python.reasoning_of
 .. autofunction:: saia_python.iter_text
 .. autofunction:: saia_python.aiter_text
 .. autofunction:: saia_python.usage_of

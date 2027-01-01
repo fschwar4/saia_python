@@ -19,7 +19,7 @@ Repository Layout
    │   ├── completions.py            # CompletionsService — raw-text completion
    │   ├── responses_api.py          # ResponsesService — OpenAI Responses format
    │   ├── messages.py               # MessagesService — Anthropic Messages format
-   │   ├── responses.py              # text_of, iter_text, usage_of — read any result
+   │   ├── responses.py              # text_of, reasoning_of, iter_text, usage_of
    │   ├── structured.py             # Structured output from a Pydantic model
    │   ├── voice.py                  # VoiceService — transcribe + translate
    │   ├── arcana.py                 # ArcanaService — RAG / knowledge bases
@@ -99,9 +99,9 @@ Each service receives a shared ``requests.Session`` and base URL from the
 client. Services do not manage authentication or HTTP sessions.
 
 Pure helpers sit next to the services and make no requests of their own:
-``responses.py`` reads the answer, a stream's text and the token counts from
-any route's result (``text_of``, ``iter_text``, ``usage_of``), native dicts and
-SDK objects alike; ``structured.py`` turns a Pydantic model into a
+``responses.py`` reads the answer, the thinking, a stream's text and the token
+counts from any route's result (``text_of``, ``reasoning_of``, ``iter_text``,
+``usage_of``), native dicts and SDK objects alike; ``structured.py`` turns a Pydantic model into a
 ``response_format`` and validates the answer; ``arcana_references.py`` parses
 ARCANA's reference block.
 

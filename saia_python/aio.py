@@ -207,7 +207,9 @@ class AsyncChatCompletions:
         informative :class:`~saia_python.RateLimitError`). ``mcp_servers`` lets
         the model call public MCP servers, as in the sync method. ``timeout``
         overrides the client's own for this call, in seconds or as ``(connect,
-        read)`` seconds; ``None`` waits forever.
+        read)`` seconds; ``None`` waits forever. Further parameters, such as
+        ``reasoning_effort="low"`` for a reasoning model, are forwarded to the
+        API (see :ref:`reasoning-models`).
         """
         body, headers = apply_mcp_servers(
             build_chat_body(

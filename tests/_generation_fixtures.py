@@ -212,6 +212,38 @@ RESPONSE_STREAM_LINES = [
 #: The text both add up to.
 RESPONSE_TEXT = "Red, Green, Blue"
 
+#: A reasoning model on chat (``deepseek-v4.1-flash-1017``, ``"What is 2+2? Answer
+#: with the number only."``, recorded 2027-01-01): the thinking is the message's
+#: ``reasoning``. Trimmed to the fields the helpers read.
+CHAT_REASONING = {
+    "id": "chatcmpl-test",
+    "object": "chat.completion",
+    "created": 1798805807,
+    "model": "deepseek-v4.1-flash-1017",
+    "choices": [
+        {
+            "index": 0,
+            "message": {
+                "role": "assistant",
+                "content": "4",
+                "refusal": None,
+                "annotations": None,
+                "audio": None,
+                "function_call": None,
+                "reasoning": "We need answer only number. 2+2=4. Need comply number only.",
+            },
+            "logprobs": None,
+            "finish_reason": "stop",
+        }
+    ],
+    "usage": {
+        "prompt_tokens": 43,
+        "total_tokens": 65,
+        "completion_tokens": 22,
+        "completion_tokens_details": {"reasoning_tokens": 19},
+    },
+}
+
 #: A reasoning model (``deepseek-v4.1-flash-1017``, input ``"What is 2+2? Answer
 #: with the number only."``, ``max_output_tokens=512``, ``temperature=0``): a
 #: ``reasoning`` item before the message. Trimmed to the fields the helpers read.

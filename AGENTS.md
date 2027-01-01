@@ -37,8 +37,8 @@ in only via the optional `[async]` extra.
   a release when a key is available locally (ADR-0008).
 - **`responses.py`** — helpers that read chat, completion, Responses API and
   Messages API results and streams, native dicts and SDK objects alike
-  (`text_of`, `iter_text`, `aiter_text`, `usage_of`); **not** a wrapper for
-  OpenAI's Responses API. That wrapper is **`responses_api.py`**
+  (`text_of`, `reasoning_of`, `iter_text`, `aiter_text`, `usage_of`); **not** a
+  wrapper for OpenAI's Responses API. That wrapper is **`responses_api.py`**
   (`client.responses`). As of 2026-11-20, GWDG's documentation does not list
   `/responses`; the route works and answers with genuine Responses API
   objects (checked live that day). To re-check:

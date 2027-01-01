@@ -7,6 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **`reasoning_of(response)` returns a reasoning model's thinking,** the part that
+  `text_of()` leaves out. It reads complete answers from chat, `/responses` and
+  `/messages`, as dicts and SDK objects, and returns `""` when there is none.
+- **Documentation for `reasoning_effort`** in the quick start and the docstrings of
+  `chat.completions.create()`, sync and async: which levels each model accepts,
+  where the thinking can be turned off, how it counts against `max_tokens`. Also
+  new there: the two models that reject `tools`, and their context lengths (all
+  seen 2027-01-01).
+- **Tests for `models.list_tool_capable()` with reasoning models.**
+
+### Fixed
+
+- **`models.list_tool_capable()` no longer misses reasoning models.** The probe
+  allowed 50 tokens, which some models spend on thinking before they call the
+  tool (seen with `mistral-large-4-1t-a52b` and `qwen3.6-35b-a3b`). It now allows
+  1000 tokens and 60 seconds. An answer that is still cut off before a tool call
+  logs a warning instead of counting as "no tool support".
+
 ## [0.13.1] — 2027-01-01
 
 ### Added

@@ -63,6 +63,7 @@ from .responses import (
     TextIterator,
     aiter_text,
     iter_text,
+    reasoning_of,
     text_of,
     usage_of,
 )
@@ -132,6 +133,7 @@ __all__ = [
     "INFERENCE_SERVICE",
     # Response helpers
     "text_of",
+    "reasoning_of",
     "iter_text",
     "aiter_text",
     "TextIterator",

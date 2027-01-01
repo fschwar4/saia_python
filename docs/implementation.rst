@@ -248,7 +248,8 @@ two of the three routes, so typed classes of our own would need constant
 upkeep.
 
 The same helpers read either kind of result: :func:`~saia_python.text_of` the
-answer, :func:`~saia_python.iter_text` a stream's text, and
+answer, :func:`~saia_python.reasoning_of` the thinking of a reasoning model,
+:func:`~saia_python.iter_text` a stream's text, and
 :func:`~saia_python.usage_of` the token counts.
 
 .. code-block:: python
